@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 
 import { log } from "@/lib/log";
+import { safeRedirectPath } from "@/lib/redirect";
 import { createClient } from "@/lib/supabase/server";
 
-/** 이메일 확인 링크(회원가입) 콜백. PKCE `code`를 세션으로 교환한다. */
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
   const next = searchParams.get("next");
-  const redirectTo = next && next.startsWith("/") ? next : "/profile";
+  const redirectTo = safeRedirectPath(next, "/profile");
 
   if (code) {
     const supabase = await createClient();

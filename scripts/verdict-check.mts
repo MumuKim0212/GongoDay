@@ -1,9 +1,3 @@
-// 판정 순수 함수 검증: 게이트 ±1년 / 모르면 통과 / no_limit / 인용 검증 / 하이라이트 구간 / 서명 안정성
-//
-//   npx tsx scripts/verdict-check.mts
-//
-// lib/verdict/*는 순수 함수라 DB도 화면도 네트워크도 필요 없다.
-// 판정 규칙을 고칠 때마다 다시 돌린다 — 게이트는 조용히 틀리는 종류라 화면상 구별되지 않는다.
 import { checkGate, type PolicyConditions, type Profile } from "../src/lib/verdict/gate";
 import { locateQuote } from "../src/lib/verdict/normalize";
 import {
@@ -21,10 +15,8 @@ const fail: string[] = [];
 const check = (ok: boolean, label: string, detail = "") =>
   (ok ? pass : fail).push(detail ? `${label} — ${detail}` : label);
 
-/** 나이를 고정해야 판정이 해마다 달라지지 않는다 */
 const REF_YEAR = 2026;
 
-/** profiles 실제 행 — interests는 판정 입력이 아니지만 행에는 있다 */
 type ProfileRow = Profile & { interests: string[] };
 
 const EMPTY_PROFILE: Profile = {
@@ -60,7 +52,6 @@ const blockersOf = (p: PolicyConditions, who: Profile) => {
   return result.pass ? [] : result.blockers;
 };
 
-// ─── 1. 나이 ±1년 ─────────────────────────────────────────────
 const YOUTH = policy({ age_min: 19, age_max: 39 });
 
 check(!passes(YOUTH, prof({ birth_year: 1981 })), "19~39세 정책 + 45세 → 불일치");
@@ -81,10 +72,8 @@ check(
 );
 check(passes(YOUTH, EMPTY_PROFILE), "나이 정책 + 생년 미입력 → 통과 (모르면 통과)");
 
-// ─── 2. 조건 없는 정책 ────────────────────────────────────────
 check(passes(BARE_POLICY, EMPTY_PROFILE), "조건 없는 정책 + 빈 프로필 → 통과");
 
-// ─── 3. 코드 그룹: no_limit / 해당사항없음 / 미입력 ───────────
 check(
   passes(policy({ eligibility_codes: { gender: [], no_limit: ["gender"] } }), prof({ gender: "JA0102" })),
   "성별 남녀 모두 Y(빈 배열 + no_limit) + 여성 → 통과",
@@ -110,7 +99,6 @@ check(
   "개인상황 교집합 없음 → 불일치",
 );
 
-// 블로커에 정책 대상이 한글로 적혀야 사용자가 자기 조건을 고쳐 되찾아올 수 있다 (§5.0.2의 회수 장치).
 const disabledOnly = blockersOf(
   policy({ eligibility_codes: { situation: ["JA0328", "JA0329"] } }),
   prof({ situations: ["JA0326"] }),
@@ -134,7 +122,6 @@ check(
   )[0] === "개인 상황 조건 불일치",
   "라벨을 모르는 코드는 괄호째 생략한다",
 );
-// 가구상황은 hard block에서 빼기로 했다 — 실측 근거는 gate.ts의 CheckedGroup 주석
 const HOMELESS_ONLY = policy({ eligibility_codes: { household: ["JA0412"] } });
 check(
   passes(HOMELESS_ONLY, prof({ household: ["JA0404"] })),
@@ -153,7 +140,6 @@ check(
   "온통청년 unknown 코드는 판정에 쓰지 않는다",
 );
 
-// ─── 4. 지역 ──────────────────────────────────────────────────
 const SEOUL_ONLY = policy({ region_sidos: ["11"] });
 check(!passes(SEOUL_ONLY, prof({ region_sido: "41" })), "서울 정책 + 경기 거주 → 불일치");
 check(passes(SEOUL_ONLY, prof({ region_sido: "11" })), "서울 정책 + 서울 거주 → 통과");
@@ -173,12 +159,11 @@ check(
   "구 단위 정책 + 다른 구 → 불일치",
 );
 
-// ─── 5. buildSourceText ───────────────────────────────────────
 const YOUTH_LIKE: PolicySourceFields = {
   title: "청년 월세 특별지원",
   summary: "청년의 주거비 부담을 덜기 위해 월세를 지원합니다.",
   org_name: "국토교통부",
-  eligibility_text: null, // 온통청년은 33.7%만 채워진다
+  eligibility_text: null,
   criteria_text: null,
   support_text: "월 20만원, 최대 12개월",
   income_text: null,
@@ -210,9 +195,6 @@ check(
   "신청방법·구비서류는 검증 대상에 넣지 않는다",
 );
 
-// ─── 5-b. buildProfileText ────────────────────────────────────
-// 프로필은 JA 코드로 저장된다. 코드가 그대로 프롬프트에 들어가면 모델이 읽지 못해
-// 시스템 프롬프트의 규칙 5·6이 무력해지는데, 그건 화면에서 전혀 드러나지 않는다.
 const ME: Profile = {
   birth_year: 1998,
   gender: null,
@@ -248,23 +230,20 @@ check(
   ),
   "사업자상황이 프롬프트에 들어간다 (규칙 6이 읽는 항목)",
 );
-// 모든 항목이 선택이라 실제로 저장될 수 있는 상태다. 판정 라우트가 이 경우를 정해야 한다.
 check(buildProfileText(EMPTY_PROFILE, REF_YEAR) === "", "빈 프로필은 빈 문자열");
 check(
   buildProfileText({ ...EMPTY_PROFILE, birth_year: 1998 }, REF_YEAR) === "- 나이: 28세 (1998년생)",
   "생년만 있으면 그 줄만",
 );
 
-// 프로덕션(gemini.ts)과 실측 스크립트(model-eval.mts)가 같은 틀을 쓰는지 — 갈라지면 §5.1.2 전제가 깨진다
 check(
   buildUserText("- 나이: 28세", "[정책명]\n청년 월세") ===
     "[사용자 조건]\n- 나이: 28세\n\n[정책 원문]\n[정책명]\n청년 월세",
   "사용자 메시지 틀이 §5.1.2 실측 때와 같다",
 );
 
-// ─── 6. locateQuote — \r\n이 낀 원문 ──────────────────────────
 const SOURCE = "[지원대상·자격요건]\n만 19세~39세\r\n서울시 거주 청년\n\n[지원내용]\n월 20만원";
-const QUOTE = "만 19세~39세 서울시 거주 청년"; // 모델이 개행을 스페이스로 바꿔 인용한 경우
+const QUOTE = "만 19세~39세 서울시 거주 청년";
 
 const located = locateQuote(SOURCE, QUOTE);
 const sliced = located === null ? null : SOURCE.slice(located.start, located.end);
@@ -276,7 +255,6 @@ check(
 check(locateQuote(SOURCE, "무주택 세대주여야 합니다") === null, "원문에 없는 인용은 null");
 check(locateQuote(SOURCE, "   ") === null, "공백만 있는 인용은 null");
 
-// ─── 7. validateVerdict 3단 ───────────────────────────────────
 const invented = validateVerdict(
   { verdict: "eligible", reason: "해당됩니다", quote: "무주택 세대주에 한함", blockers: [] },
   SOURCE,
@@ -334,9 +312,6 @@ check(
   JSON.stringify(dirtyBlockers.blockers),
 );
 
-// ─── 7-b. checks → 5단계 점수 (§5.6) ─────────────────────────
-// 점수는 모델이 매기지 않고 여기서 유도된다. 유도 규칙이 깨지면 목록 순서가 통째로 어긋난다.
-
 const withChecks = (verdict: string, checks: unknown, quote: string | null = QUOTE) =>
   validateVerdict({ verdict, reason: "이유", quote, blockers: [], checks }, SOURCE);
 
@@ -349,10 +324,8 @@ check(scoreOf(two) === 3, "애매 + 확인 2개 → 3점", String(scoreOf(two)))
 const none = withChecks("unclear", []);
 check(scoreOf(none) === 2, "애매 + 확인 0개 → 2점 (조건 미기재)", String(scoreOf(none)));
 
-// 프롬프트가 바뀌면 옛 판정은 다른 규칙으로 낸 답이다 (§5.5). 서명에 규칙 지문이 들어 있어야 캐시가 깨진다.
 check(/\|r=[0-9a-z]+$/.test(profileSignature(prof({}))), "서명 끝에 판정 규칙 지문이 붙는다", profileSignature(prof({})).split("|").at(-1)!);
 
-// 모델이 eligible에 확인 항목을 붙여 보내도 버린다 — 안 버리면 5점 카드에 "확인 1개"가 붙는다
 const eligibleWithChecks = withChecks("eligible", ["소득 확인"]);
 check(
   eligibleWithChecks.checks.length === 0 && scoreOf(eligibleWithChecks) === 5,
@@ -366,7 +339,6 @@ check(
   "아님에 붙어 온 확인 항목은 버린다 → 1점",
 );
 
-// 인용이 원문에 없으면 unclear로 강등된다. 그때 남은 확인 항목이 점수를 만든다
 const downgraded = withChecks("unclear", ["소득 확인"], "원문에 없는 문장");
 check(
   downgraded.verdict === "unclear" && !downgraded.quote_verified && scoreOf(downgraded) === 4,
@@ -381,7 +353,6 @@ check(
   JSON.stringify(dirtyChecks.checks),
 );
 
-// ─── 8. profileSignature ──────────────────────────────────────
 const BASE = prof({
   birth_year: 1998,
   gender: "JA0102",

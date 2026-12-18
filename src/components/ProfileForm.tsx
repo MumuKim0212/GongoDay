@@ -20,14 +20,9 @@ import {
 } from "@/lib/profile/schema";
 import { CATEGORIES, CATEGORY_LABELS, type Category } from "@/lib/sources/category";
 
-/**
- * 고를 수 있는 출생년도. 올해부터 거꾸로 내려가고 범위는 서버 검증과 같다(`saveProfile`) —
- * 목록에 없는 값은 애초에 고를 수 없어야 두 쪽이 어긋나지 않는다.
- */
 const THIS_YEAR = new Date().getFullYear();
 const BIRTH_YEARS = Array.from({ length: THIS_YEAR - BIRTH_YEAR_MIN + 1 }, (_, i) => THIS_YEAR - i);
 
-/** `profiles` 한 행 중 폼이 그리는 칸 (§2.2). 프로필이 없으면 `null`이 온다. */
 export type ProfileValues = {
   birth_year: number | null;
   gender: string | null;
@@ -40,35 +35,17 @@ export type ProfileValues = {
   interests: string[];
 };
 
-/**
- * 프로필 폼 (ARCHITECTURE §6.3)
- *
- * **모든 항목이 선택이다.** 안 채운 항목은 게이트가 건너뛴다 — "모르면 통과" (§5.0).
- * 그래서 어떤 필드에도 `required`를 걸지 않는다. 생년만 채워도 저장된다.
- *
- * 시도·시군구만 상태를 쓴다(시군구 목록이 시도에 딸려 있다). 나머지는 비제어 입력이라
- * 저장 실패로 다시 그려져도 사용자가 고른 값이 그대로 남는다.
- */
 export function ProfileForm({ initial }: { initial: ProfileValues | null }) {
   const [state, formAction, pending] = useActionState<SaveState, FormData>(saveProfile, null);
   const [sido, setSido] = useState(initial?.region_sido ?? "");
   const [sigungu, setSigungu] = useState(initial?.region_sigungu ?? "");
-  // 소득 구간은 **비제어인 채로 둔다** — 이 상태는 저장값이 아니라 옆에 적을 금액을 고르는 데만 쓴다
   const [income, setIncome] = useState(initial?.income_bracket ?? "");
 
-  // 프로필이 없는 첫 방문은 DB 기본값과 같은 상태로 시작한다 (§2.2)
   const interests = initial?.interests ?? ["job", "housing"];
 
   return (
     <form action={formAction} className="mt-6 space-y-7">
       <Section legend="출생년도">
-        {/* **목록에서 고른다.** 숫자 입력의 화살표는 한 번에 1년씩 움직여 28년생을 찾는 데 쓸 수 없고,
-            직접 치면 오타가 그대로 조건이 된다 — 목록은 있는 값만 고르게 한다.
-            내림차순이라 여는 순간 올해가 맨 위다. 다른 select와 같이 '선택 안 함'이 첫 칸인
-            이유는 **출생년도도 선택 사항이기 때문이다** — 올해가 기본으로 잡혀 있으면 손대지 않은
-            사용자가 0살로 저장되어 나이 조건이 목록을 통째로 비운다.
-
-            평소엔 닫혀서 '선택 안 함'만 보이는 보통 드롭다운이다 — 눌러야 펼쳐진다. */}
         <select
           name="birth_year"
           defaultValue={initial?.birth_year ?? ""}
@@ -96,7 +73,7 @@ export function ProfileForm({ initial }: { initial: ProfileValues | null }) {
             value={sido}
             onChange={(e) => {
               setSido(e.target.value);
-              setSigungu(""); // 시도가 바뀌면 이전 시군구는 그 시도에 없다
+              setSigungu("");
             }}
             aria-label="시도"
             className="input w-auto"
@@ -153,7 +130,6 @@ export function ProfileForm({ initial }: { initial: ProfileValues | null }) {
 
       <Section legend="개인 상황">
         <Checks name="situations" options={SITUATIONS} values={initial?.situations} />
-        {/* 게이트가 코드로 '아님'을 확정하는 항목이라 안내를 강하게 쓴다 (gate.ts 주석 참고) */}
         <Hint>
           <strong>해당되는 것을 빠짐없이 골라주세요.</strong> 장애인·대학생·보훈대상자·질병처럼 그 대상만
           신청할 수 있는 정책은, 체크하지 않으면 조건이 어긋난 것으로 보고 &apos;아님&apos;으로 접힙니다.
@@ -187,7 +163,6 @@ export function ProfileForm({ initial }: { initial: ProfileValues | null }) {
         </Hint>
       </Section>
 
-      {/* 이 화면에서 선이 남는 자리는 여기 하나뿐이다 — 입력이 끝나고 동작이 시작되는 경계 */}
       <div className="border-t-[var(--divider)] flex flex-wrap items-center gap-3 border-t pt-5">
         <button type="submit" disabled={pending} className="btn btn-primary">
           {pending ? "저장 중…" : "저장"}
@@ -216,18 +191,9 @@ function Hint({ children }: { children: React.ReactNode }) {
   return <p className="text-micro text-muted mt-2">{children}</p>;
 }
 
-/**
- * 고른 구간이 실제로 얼마인지 셀렉트 오른쪽에 적는다.
- *
- * "중위소득 76~100%"는 비율일 뿐이라 자기가 해당되는지 알 수 없다. **금액을 적으려면 근거가 필요하다** —
- * 그래서 연도와 고시 출처를 같이 걸고, 링크 없이 숫자만 적지 않는다.
- *
- * 가구원 수는 프로필이 받지 않는 값이라 **한 줄로 단정하지 않고 1인·4인을 나란히 적는다** —
- * 하나만 적으면 다른 가구가 자기 기준으로 읽는다.
- */
 function MedianIncomeNote({ code }: { code: string }) {
   const ratio = INCOME_BRACKET_RATIOS[code];
-  if (!ratio) return null; // '선택 안 함'
+  if (!ratio) return null;
 
   return (
     <p className="text-micro text-muted">
@@ -245,7 +211,6 @@ function MedianIncomeNote({ code }: { code: string }) {
   );
 }
 
-/** 비율 구간을 월 소득으로 바꾼다. 상한이 없으면 "초과", 하한이 0이면 "이하"로 적는다. */
 function amount([lo, hi]: [number, number | null], size: 1 | 4): string {
   const won = (pct: number) =>
     Math.round((MEDIAN_INCOME_MONTHLY[size] * pct) / 100).toLocaleString("ko-KR");
@@ -255,7 +220,6 @@ function amount([lo, hi]: [number, number | null], size: 1 | 4): string {
   return `월 ${won(lo)} ~ ${won(hi)}원`;
 }
 
-/** 선택 해제 수단이 필요하다 — 라디오는 한 번 고르면 끌 수 없으므로 '선택 안 함'을 첫 칸에 둔다. */
 function Radios({
   name,
   options,

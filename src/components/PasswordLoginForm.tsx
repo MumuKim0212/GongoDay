@@ -28,10 +28,6 @@ function EyeOffIcon() {
   );
 }
 
-/**
- * 이메일+비밀번호 로그인/회원가입 카드 (Masthead 시안 §옵션 3 + 하단은 옵션 1 스타일).
- * 상단 이중 룰선·킥커는 이 서비스 디자인의 "종이에 인쇄한 잉크" 모티프를 그대로 가져온 것이다.
- */
 export function PasswordLoginForm({ redirectTo }: { redirectTo: string }) {
   const router = useRouter();
   const [mode, setMode] = useState<"signin" | "signup">("signin");

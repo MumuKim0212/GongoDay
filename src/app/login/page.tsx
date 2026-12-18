@@ -1,5 +1,6 @@
 import { BackToList } from "@/components/BackToList";
 import { PasswordLoginForm } from "@/components/PasswordLoginForm";
+import { safeRedirectPath } from "@/lib/redirect";
 
 export const dynamic = "force-dynamic";
 
@@ -7,17 +8,13 @@ const ERROR_MESSAGES: Record<string, string> = {
   confirm_failed: "확인 링크가 올바르지 않거나 만료되었습니다. 다시 시도해 주세요.",
 };
 
-/**
- * 로그인 — 조건 입력·판정 시점에 이 화면으로 온다.
- * 목록 열람은 로그인 없이 그대로 열려 있다.
- */
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: Promise<{ redirect?: string; error?: string }>;
 }) {
   const { redirect, error } = await searchParams;
-  const redirectTo = redirect && redirect.startsWith("/") ? redirect : "/profile";
+  const redirectTo = safeRedirectPath(redirect, "/profile");
   const errorMessage = error ? ERROR_MESSAGES[error] : undefined;
 
   return (

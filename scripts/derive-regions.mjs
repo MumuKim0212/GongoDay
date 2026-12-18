@@ -1,16 +1,3 @@
-/**
- * 시군구 목록을 수집 데이터에서 도출해 src/lib/sources/regions.generated.ts 로 굽는다.
- *
- *   node scripts/derive-regions.mjs
- *
- * **외부 코드표나 기억으로 쓰면 안 된다**. 행정구역이 재편된 데이터라
- * 인천에 영종구·제물포구·검단구·서해구가 있고, 표준 법정동코드와 맞지 않는다.
- * 수집이 끝난 뒤 다시 돌리면 목록이 갱신된다.
- *
- * 도출 기준을 `소관기관유형 in (시군구, 광역시도, 교육청)`으로 못박은 이유:
- * 이 셋은 기관명이 시도명으로 시작해 **접두사 매칭만으로 100% 판별된다.**
- * 부분문자열 매칭으로 채워진 행까지 포함하면 자기 출력을 다시 입력으로 먹는 순환이 된다.
- */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,8 +38,6 @@ if (rows.length === 0) {
   throw new Error("도출된 시군구가 0개다. 정부24 수집이 끝났는지 확인할 것.");
 }
 
-// 같은 이름이 여러 시도에 있으면(중구·동구·남구·북구·서구·강서구·고성군) 시도를 특정할 수 없다.
-// 기관명 부분문자열 매칭에 쓰면 부산 중구를 서울로 오인하므로 제외한다.
 const sidosByName = new Map();
 for (const r of rows) {
   if (!sidosByName.has(r.name)) sidosByName.set(r.name, new Set());
@@ -62,7 +47,7 @@ for (const r of rows) {
 const unique = [...sidosByName.entries()]
   .filter(([, s]) => s.size === 1)
   .map(([name, s]) => [name, [...s][0]])
-  .sort((a, b) => b[0].length - a[0].length || a[0].localeCompare(b[0])); // 긴 이름 먼저: "남양주시"가 "양주시"보다 앞
+  .sort((a, b) => b[0].length - a[0].length || a[0].localeCompare(b[0]));
 
 const ambiguous = [...sidosByName.entries()].filter(([, s]) => s.size > 1).map(([n]) => n).sort();
 

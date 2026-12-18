@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { AdminTabs } from "@/components/AdminTabs";
 import { SyncButton } from "@/components/SyncButton";
-import { isAdminAllowed, isAdminLocked } from "@/lib/admin/access";
+import { isAdminAllowed } from "@/lib/admin/access";
 import {
   PRICE_PER_1M,
   SOURCE_LABELS,
@@ -15,10 +15,8 @@ import {
 } from "@/lib/admin/stats";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-/** 운영 화면이라 캐시하지 않는다 — 캐시된 수치는 여기서 거짓말이 된다. */
 export const dynamic = "force-dynamic";
 
-/** 주소가 새더라도 검색 결과에는 남지 않게 한다 (배포에서 잠금이 은닉뿐이므로). */
 export const metadata: Metadata = {
   title: "오늘공고 · 운영 현황",
   robots: { index: false, follow: false },
@@ -26,16 +24,11 @@ export const metadata: Metadata = {
 
 export default async function AdminPage({ params }: PageProps<"/admin/[[...slug]]">) {
   const { slug } = await params;
-  // 통과하지 못하면 404다 — "권한 없음"이라고 알려주면 경로가 있다는 것을 알려주는 셈이다.
   if (!isAdminAllowed(slug)) notFound();
 
-  const locked = isAdminLocked();
   const env = envStatus();
   const hasServiceRole = env.some((e) => e.key === "SUPABASE_SERVICE_ROLE_KEY" && e.set);
-  // 집계는 RLS를 우회해야 읽힌다 (`verdicts`는 본인 행만 공개). 키가 없으면 환경 블록만 보여준다.
   const stats = hasServiceRole ? await fetchAdminStats(createAdminClient()) : null;
-  // 시계는 한 번만 읽어 '기준 시각'으로 아래에 넘긴다 — 머리글에 적히는 시각과 수집 카드의
-  // 경과 판정이 같은 시계를 쓰게 된다. (`Date.now()`는 react-hooks/purity에 걸린다)
   const now = new Date();
 
   return (
@@ -48,27 +41,10 @@ export default async function AdminPage({ params }: PageProps<"/admin/[[...slug]
             {stats ? ` · 집계 ${stats.dbMs}ms` : ""}
           </p>
         </div>
-        {/* 잠금 상태를 화면이 사실대로 말한다 — 잠긴 줄 알고 있는데 열려 있는 상태가 제일 나쁘다 */}
-        <span
-          className={`rounded px-2 py-1 text-xs ${
-            locked
-              ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900"
-              : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-          }`}
-        >
-          {locked ? "ADMIN_SLUG로 잠김" : "잠금 없음 · 주소만 알면 열림"}
-        </span>
       </header>
 
       <p className="mt-3 rounded bg-gray-50 p-3 text-xs text-gray-600 dark:bg-gray-900 dark:text-gray-400">
         이 화면은 <strong>집계 건수만</strong> 읽습니다 — 개별 사용자의 프로필·판정 내용은 조회하지 않습니다.
-        {locked ? null : (
-          <>
-            {" "}
-            <code>ADMIN_SLUG</code>가 비어 있어 <strong>주소를 아는 누구나</strong> 열 수 있습니다. 잠그려면 그 값을
-            넣고 <code>/admin/&lt;값&gt;</code>으로 들어오세요.
-          </>
-        )}
       </p>
 
       <AdminTabs
@@ -90,7 +66,6 @@ export default async function AdminPage({ params }: PageProps<"/admin/[[...slug]
                   </Note>
                 )}
 
-                {/* 버튼이 자기가 바꾸는 상태(위의 '이어받을 페이지') 바로 옆에 있다 */}
                 <div className="mt-3">
                   <SyncButton slug={slug} />
                   <p className="mt-1 text-xs text-gray-500">
@@ -200,7 +175,6 @@ export default async function AdminPage({ params }: PageProps<"/admin/[[...slug]
                           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                             <Stat label="판정 건수" value={fmt(stats.verdicts.total)} />
                             <Stat label="AI가 답한 건" value={fmt(stats.verdicts.ai)} />
-                            {/* 분모는 AI 판정 수다. quote가 남은 건수로 나누면 늘 100%가 나온다 (stats.ts 주석) */}
                             <Stat
                               label="인용 검증 통과"
                               value={fmt(stats.verdicts.quoteVerified)}
@@ -270,18 +244,8 @@ export default async function AdminPage({ params }: PageProps<"/admin/[[...slug]
   );
 }
 
-// ─────────────────────────────────────────────────────────────
-// 표시 조각
-// ─────────────────────────────────────────────────────────────
-
 type BarRow = { label: string; count: Num; hint?: string | null };
 
-/**
- * 사용자 3단계 + 스크랩.
- *
- * **'전체 세션'을 사용자 수라고 부르지 않는다.** `proxy.ts`가 쿠키 없는 화면 요청마다 익명 세션을
- * 만들어서 크롤러 방문이 그대로 섞이기 때문이다. 세 칸을 나란히 두는 것 자체가 그 누수의 감지기다.
- */
 function UsersSection({
   users,
   scraps,
@@ -345,15 +309,8 @@ function UsersSection({
   );
 }
 
-/**
- * 호출·토큰 장부 (`verdict_runs`, §2.7).
- *
- * **`verdicts` 행 수와 다른 것을 세고 있다.** 저 표는 남은 판정이고 이 표는 실제로 나간 호출이다 —
- * 실패분·재판정·캐시 적중이 셋 다 저기서는 안 보인다.
- */
 function UsageSection({ usage, verdicts }: { usage: AdminStats["usage"]; verdicts: AdminStats["verdicts"] }) {
   const a = usage.all;
-  // 호출하지 않고 답한 몫. 캐시 + 게이트가 요청 대비 얼마나 막아줬는지가 비용 설계의 성적표다
   const avoided = sum(a.cached, a.gateBlocked);
   const tokens = sum(a.promptTokens, a.outputTokens);
   const cost = estimateCost(a.promptTokens, a.outputTokens);
@@ -520,16 +477,9 @@ function UsageSection({ usage, verdicts }: { usage: AdminStats["usage"]; verdict
   );
 }
 
-/**
- * 끝나지 않은 실행을 '진행 중'으로 볼 상한. `api/sync/route.ts`의 `maxDuration`이 60초이므로
- * 그보다 오래 `finished_at`이 비어 있으면 돌고 있는 게 아니라 죽은 것이다. 시계 오차를 감안해 넉넉히 잡는다.
- */
 const RUNNING_GRACE_MS = 15 * 60 * 1000;
 
 function SyncCard({ status: s, nowMs }: { status: SyncStatus; nowMs: number }) {
-  // ⚠️ **`finished_at`을 봐야 한다.** 행은 시작할 때 만들어지고 끝날 때 갱신되므로(`sync/run.ts`),
-  // 함수가 중간에 죽으면 `error`도 `finished_at`도 없는 행이 남는다. 예전에는 그 상태가
-  // 초록색 '완료'로 떨어졌다 — 수집이 멈췄는데 화면은 멀쩡하다고 말하던 자리다.
   const unfinished = s.runCount > 0 && !s.error && s.finishedAt === null;
   const sinceStart = s.startedAt ? nowMs - new Date(s.startedAt).getTime() : null;
   const running = unfinished && sinceStart !== null && sinceStart < RUNNING_GRACE_MS;
@@ -558,11 +508,9 @@ function SyncCard({ status: s, nowMs }: { status: SyncStatus; nowMs: number }) {
       </div>
 
       <dl className="mt-2 space-y-1 text-sm">
-        {/* 사용자 화면 푸터가 두 소스 중 나중 것 하나만 보여준다 — 소스별 내역은 여기가 유일하다 */}
         <Field label="마지막 전량 갱신" value={time(s.lastFullAt)} />
         <Field label="마지막 성공" value={time(s.lastSuccessAt)} />
         <Field label="마지막 실행" value={time(s.startedAt ?? null)} />
-        {/* 수집은 한 번에 10페이지씩 끊어 돌므로 전체 건수가 아니라 '그 실행이 처리한 양'이다 */}
         <Field
           label="그 실행의 받음 / 저장"
           value={`${s.fetched.toLocaleString("ko-KR")} / ${s.upserted.toLocaleString("ko-KR")}`}
@@ -618,7 +566,6 @@ function Field({ label, value }: { label: string; value: string }) {
 }
 
 function Bars({ rows }: { rows: BarRow[] }) {
-  // 막대는 그룹 안에서 상대적이다. 절대 비율은 옆의 % 숫자가 말한다.
   const max = Math.max(1, ...rows.map((r) => r.count ?? 0));
 
   return (
@@ -648,31 +595,23 @@ function Note({ children }: { children: React.ReactNode }) {
   return <p className="rounded bg-gray-50 p-3 text-sm text-gray-600 dark:bg-gray-900 dark:text-gray-400">{children}</p>;
 }
 
-/** 조회 실패는 `—`다. **0으로 적으면 "없다"로 읽힌다.** */
 function fmt(v: Num): string {
   return v === null ? "—" : v.toLocaleString("ko-KR");
 }
 
-/** 한쪽이라도 못 읽었으면 뺄셈 결과도 모르는 값이다. */
 function diff(a: Num, b: Num): Num {
   return a === null || b === null ? null : a - b;
 }
 
-/** 덧셈도 같다 — 한쪽이 `null`이면 합계도 모르는 값이다. 0으로 때우면 "적게 썼다"로 읽힌다. */
 function sum(a: Num, b: Num): Num {
   return a === null || b === null ? null : a + b;
 }
 
-/** 배수 (예: 서명당 판정 4.2배). 분모가 0이면 나눌 수 없다. */
 function ratio(v: Num, base: Num): string {
   if (v === null || base === null || base === 0) return "—";
   return `${(v / base).toFixed(1)}배`;
 }
 
-/**
- * 추정 비용. **단가가 0이면 계산하지 않고 그렇게 말한다** — 틀린 금액은 모르는 것보다 나쁘다.
- * 토큰은 API가 준 사실이고 단가는 사람이 손으로 넣은 값이라, 둘을 섞은 결과에는 항상 '추정'이 붙는다.
- */
 function estimateCost(promptTokens: Num, outputTokens: Num): string {
   if (PRICE_PER_1M.input === 0 && PRICE_PER_1M.output === 0) return "단가 미설정";
   if (promptTokens === null || outputTokens === null) return "—";
@@ -686,7 +625,6 @@ function pct(v: Num, base: Num): string | null {
   return `${((v / base) * 100).toFixed(1)}%`;
 }
 
-/** 서버 시간대는 UTC다. 운영 화면에서 시각이 9시간 어긋나면 곧바로 오판으로 이어진다. */
 function time(iso: string | null): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("ko-KR", {

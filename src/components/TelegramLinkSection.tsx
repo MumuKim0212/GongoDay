@@ -5,14 +5,6 @@ import { useActionState } from "react";
 import { setNotifyMinScore, unlinkTelegram, type SaveState } from "@/app/profile/actions";
 import { TelegramLinkButton } from "@/components/TelegramLinkButton";
 
-/**
- * 프로필 페이지의 텔레그램 알림 연동 섹션 (ARCHITECTURE §11)
- *
- * **익명 세션에는 이 섹션이 통째로 안 보인다.** 연동은 정식 계정만 되는데(§11.1), 프로필 화면
- * 자체가 로그인을 요구하므로 여기 도달한 시점에는 보통 익명이 아니다.
- *
- * 서버 액션도 같은 조건을 다시 검사한다 (`startTelegramLink`) — 화면이 숨기는 것과 별개다.
- */
 export function TelegramLinkSection({
   isAnonymous,
   telegramChatId,

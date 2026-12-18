@@ -5,12 +5,6 @@ import { useState } from "react";
 
 import { setAiEnabledAction } from "@/app/admin/[[...slug]]/actions";
 
-/**
- * AI 판정 ON/OFF — 텔레그램 필터링(`/api/notify`)과 적합도 체크(`/api/verdicts`) 양쪽에 적용된다.
- * 코드 게이트로 답이 나오는 건은 이 토글과 무관하게 그대로 처리된다.
- *
- * 서버는 1분 TTL로 캐시해 읽으므로(`lib/settings.ts`) 이 화면 밖의 반영에는 최대 1분이 걸릴 수 있다.
- */
 export function AiEnabledToggle({
   slug,
   initial,

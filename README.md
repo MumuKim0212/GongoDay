@@ -47,13 +47,16 @@ cp .env.example .env.local   # 키를 채운다 (각 키의 용도는 .env.examp
 npm run dev
 ```
 
-`supabase/schema.sql`이 스키마의 단일 진실 원천입니다. 정책 데이터는 **20분마다 Supabase pg_cron**(`supabase/cron.sql`)이 `POST /api/sync`를 쳐서 조회하고, 4분 뒤 `POST /api/notify`를 쳐서 텔레그램 알림 배치를 돌립니다. 새 환경에서는 Vault에 `CRON_SECRET`을 넣은 뒤(파일 머리말 참고) `cron.sql`을 한 번 실행해야 합니다. `.github/workflows/sync.yml`은 손으로 한 번 돌려볼 때만 씁니다. 텔레그램 봇을 쓰려면 `.env.local`에 `TELEGRAM_*` 값을 채운 뒤 `node scripts/telegram-set-webhook.mjs`로 웹훅을 한 번 등록해야 합니다.
+운영 화면은 `/admin/<ADMIN_SLUG 값>`입니다. `ADMIN_SLUG`가 비어 있으면 열리지 않습니다(404).
+
+`supabase/schema.sql`이 스키마의 단일 진실 원천입니다. 정책 데이터는 **20분마다 Supabase pg_cron**(`supabase/cron.sql`)이 `POST /api/sync`를 쳐서 조회하고, 4분 뒤 `POST /api/notify`를 쳐서 텔레그램 알림 배치를 돌립니다. 새 환경에서는 [docs/DECISIONS.md](docs/DECISIONS.md) §1.2대로 Vault에 `CRON_SECRET`을 넣은 뒤 `cron.sql`을 한 번 실행해야 합니다. `.github/workflows/sync.yml`은 손으로 한 번 돌려볼 때만 씁니다. 텔레그램 봇을 쓰려면 `.env.local`에 `TELEGRAM_*` 값을 채운 뒤 `node scripts/telegram-set-webhook.mjs`로 웹훅을 한 번 등록해야 합니다.
 
 ## 문서
 
 | 문서 | 내용 |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 데이터 모델 · 판정 흐름 · 예외 처리 매트릭스 |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 왜 이렇게 만들었는가 · 운영 절차 · 알려진 한계 |
 | [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) | **설계 결정마다 재본 수치** · 모델 비교 · 표본에서 깨진 가정 |
 
 ## 검증 스크립트
@@ -61,7 +64,7 @@ npm run dev
 각 기능의 검증 항목을 실제로 돌려 확인합니다 (`npm run dev` 필요).
 
 ```bash
-npx tsx scripts/verdict-check.mts       # 판정 순수 함수 68항목
+npm test                                # 네트워크 없이: 판정 순수 함수 68항목 + 단위 검사 48항목
 npx tsx scripts/query-check.mts         # 목록 1차 필터 17항목
 npx tsx scripts/profile-check.mts       # 프로필 저장·세션 격리 21항목
 npx tsx scripts/verdict-api-check.mts   # 판정 API·캐시·배지 20항목

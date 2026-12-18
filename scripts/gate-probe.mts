@@ -1,11 +1,3 @@
-// 게이트를 실데이터에 붙여 본다 (진단용 — 통과·실패를 가르는 검사가 아니다)
-//
-//   npx tsx scripts/gate-probe.mts
-//
-// 보는 것 셋:
-//  1. 대표 프로필로 게이트 통과/불일치 분포 — 게이트가 실제로 무는지
-//  2. 코드 채움 실태 — no_limit·해당사항없음·age_max=120이 실제로 얼마나 오는지
-//  3. ★ 목록 SQL 1차 필터와 게이트가 같은 답을 내는지 (ARCHITECTURE §5.0.1의 의도된 중복)
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +17,6 @@ const env = Object.fromEntries(
 const URL_ = env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-/** 대표 프로필 — 28세 · 서울 · 근로자 · 1인가구. 성별·소득·사업자는 미입력 */
 const REF_YEAR = 2026;
 const ME: Profile = {
   birth_year: 1998,
@@ -61,7 +52,6 @@ async function fetchAll(): Promise<Row[]> {
   return rows;
 }
 
-/** 목록 SQL 1차 필터의 나이·지역 부분을 그대로 옮긴 것 (§5.0.1). 분야는 게이트가 안 보므로 제외 */
 function passesSqlFilter(p: Row, age: number, sido: string, sigungu: string | null): boolean {
   const sidoOk = p.is_nationwide || p.region_sidos.includes(sido);
   const sigunguOk = sigungu === null || p.region_sigungu === null || p.region_sigungu === sigungu;
@@ -70,10 +60,6 @@ function passesSqlFilter(p: Row, age: number, sido: string, sigungu: string | nu
   return sidoOk && sigunguOk && minOk && maxOk;
 }
 
-/**
- * 게이트에서 나이·지역만 떼어 본다 — SQL과 비교하려면 같은 조건만 봐야 한다.
- * `audiences`도 비운다. 사용자구분은 SQL 1차 필터에 없는 조건이라 섞이면 비교가 무의미해진다.
- */
 function gateRegionAgeOnly(p: Row, who: Profile): boolean {
   const stripped: PolicyConditions = { ...p, audiences: [], eligibility_codes: {} };
   return checkGate(stripped, who, REF_YEAR).pass;
@@ -82,7 +68,6 @@ function gateRegionAgeOnly(p: Row, who: Profile): boolean {
 const rows = await fetchAll();
 const age = REF_YEAR - ME.birth_year!;
 
-// ─── 1. 게이트 분포 ───────────────────────────────────────────
 const bySource = new Map<string, { total: number; pass: number }>();
 const blockerCount = new Map<string, number>();
 let passed = 0;
@@ -96,7 +81,6 @@ for (const row of rows) {
     passed++;
   } else {
     for (const b of result.blockers) {
-      // 나이 블로커는 숫자가 붙어 종류가 폭발하므로 앞부분만 센다
       const key = b.split(" (")[0];
       blockerCount.set(key, (blockerCount.get(key) ?? 0) + 1);
     }
@@ -117,7 +101,6 @@ for (const [reason, n] of [...blockerCount].sort((a, b) => b[1] - a[1])) {
   console.log(`  ${String(n).padStart(6)}  ${reason}`);
 }
 
-// ─── 2. 코드 채움 실태 ───────────────────────────────────────
 const has = (f: (r: Row) => boolean) => rows.filter(f).length;
 const group = (r: Row, g: "gender" | "income" | "situation" | "household" | "business") =>
   r.eligibility_codes[g] ?? [];
@@ -142,12 +125,11 @@ for (const [label, n] of facts) {
   console.log(`  ${String(n).padStart(6)}  ${pct(n, rows.length).padStart(6)}  ${label}`);
 }
 
-// ─── 3. SQL 1차 필터 ↔ 게이트 일치 ★ ─────────────────────────
 console.log("\nSQL 1차 필터 ↔ 게이트 (나이·지역만 비교, §5.0.1)");
 for (const sigungu of [null, "동대문구"]) {
   const who: Profile = { ...ME, region_sigungu: sigungu };
-  let sqlOnly = 0; // SQL 통과 · 게이트 불일치 → 정상 (목록에 보이고 '아님' 배지가 붙는다)
-  let gateOnly = 0; // SQL 탈락 · 게이트 통과 → ★ 모순. 목록에 없는데 판정은 통과
+  let sqlOnly = 0;
+  let gateOnly = 0;
   let both = 0;
   for (const row of rows) {
     const sql = passesSqlFilter(row, age, "11", sigungu);
@@ -160,7 +142,6 @@ for (const sigungu of [null, "동대문구"]) {
   console.log(`  [${label}] 양쪽 통과 ${both} · SQL만 ${sqlOnly} · 게이트만 ${gateOnly} ${gateOnly === 0 ? "✓" : "← ★ 모순"}`);
 }
 
-// ─── 4. 화면에 실제로 뜨는 규모 + 민감도 ─────────────────────
 const DEFAULT_INTERESTS = ["job", "housing"];
 const firstPass = rows.filter((r) => passesSqlFilter(r, age, "11", null));
 const withCategory = firstPass.filter((r) => r.categories.some((c) => DEFAULT_INTERESTS.includes(c)));
@@ -184,8 +165,6 @@ for (const [label, who] of variants) {
   console.log(`  ${label.padEnd(24)} ${String(n).padStart(6)}건  ${pct(n, rows.length).padStart(6)}`);
 }
 
-// ─── 5. 개인상황·가구 규칙의 '한계 효과' ─────────────────────
-// 정부24 공식 코드표 (공공서비스정보 API 명세의 개인 상황·가구 상황)
 const LABEL: Record<string, string> = {
   JA0301: "예비부모/난임", JA0302: "임산부", JA0303: "출산/입양",
   JA0313: "농업인", JA0314: "어업인", JA0315: "축산업인", JA0316: "임업인",
@@ -198,12 +177,6 @@ const LABEL: Record<string, string> = {
 };
 const label = (code: string) => LABEL[code] ?? code;
 
-/**
- * 게이트에서 뺀 가구상황 규칙(§5.0.2)을 재현한다.
- *
- * 빼버린 규칙은 0건으로만 나오므로, "그 규칙을 유지했다면 얼마를 잃었나"를 측정할 수 없다.
- * 데이터가 바뀌어도 결정 근거를 다시 확인할 수 있게 반대사실을 여기서 계산한다.
- */
 function householdWouldBlock(row: Row, who: Profile): boolean {
   const required = row.eligibility_codes.household ?? [];
   if (required.length === 0) return false;
@@ -213,7 +186,6 @@ function householdWouldBlock(row: Row, who: Profile): boolean {
   return !who.household.some((code) => required.includes(code));
 }
 
-/** 이 그룹만 빼고 게이트를 돌렸을 때 통과하는가 = 이 그룹이 '단독으로' 떨어뜨렸는가 */
 function blockedOnlyBy(row: Row, who: Profile, group: "situation" | "household"): boolean {
   if (checkGate(row, who, REF_YEAR).pass) return false;
   const codes = { ...row.eligibility_codes };
@@ -229,7 +201,6 @@ for (const [scopeName, scope] of [
   const onlyHousehold = scope.filter((r) => blockedOnlyBy(r, ME, "household"));
   const passing = scope.filter((r) => checkGate(r, ME, REF_YEAR).pass).length;
 
-  // 반대사실: 지금 통과하는 것 중, 옛 가구상황 규칙이면 '아님'이 됐을 건수
   const savedByChange = scope.filter(
     (r) => checkGate(r, ME, REF_YEAR).pass && householdWouldBlock(r, ME),
   );

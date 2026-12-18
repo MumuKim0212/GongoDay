@@ -1,13 +1,3 @@
-/**
- * 모델 간 판정이 갈린 건의 실제 출력을 원문과 나란히 보여준다.
- *
- *   npx tsx scripts/model-eval.mts      # 먼저 이걸 돌려 .model-eval-raw.json을 만든다
- *   npx tsx scripts/model-inspect.mts
- *
- * **수치만으로는 모델을 못 고른다.** 인용검증·결정론·지연이 전부 동률로 나온 뒤
- * 남은 불일치를 원문과 대조해야 어느 쪽이 맞는지 알 수 있다 (§5.1.2).
- * 프롬프트를 고칠 때도 이걸로 회귀를 확인한다.
- */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

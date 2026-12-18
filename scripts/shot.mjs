@@ -1,12 +1,3 @@
-/**
- * 화면 스크린샷 — 눈으로 확인하고 문서에도 쓴다.
- *
- *   npm run dev
- *   node scripts/shot.mjs <출력폴더> <경로>...
- *   node scripts/shot.mjs shots "/" "/?cat=none"
- *
- * 텍스트만 긁어서는 레이아웃이 깨졌는지, 다크모드에서 글자가 안 보이는지 알 수 없다.
- */
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";

@@ -5,11 +5,6 @@ import { useState, useTransition } from "react";
 
 import { CATEGORIES, CATEGORY_LABELS, type Category } from "@/lib/sources/category";
 
-/**
- * 목록 필터 (ARCHITECTURE §6.1)
- *
- * 상태를 URL에 둔다 — 서버 컴포넌트가 1차 필터를 걸어야 하고(§1.1), 새로고침·뒤로가기·공유가 그냥 된다.
- */
 export function ListControls({
   categories,
   q,
@@ -27,7 +22,7 @@ export function ListControls({
   function push(mutate: (p: URLSearchParams) => void) {
     const next = new URLSearchParams(params.toString());
     mutate(next);
-    next.delete("page"); // 조건이 바뀌면 1페이지로 — 안 그러면 빈 페이지가 뜬다
+    next.delete("page");
     startTransition(() => router.push(next.toString() ? `/?${next}` : "/"));
   }
 
@@ -40,7 +35,6 @@ export function ListControls({
 
   return (
     <div className={pending ? "opacity-60 transition-opacity" : "transition-opacity"}>
-      {/* 켜짐은 채움, 꺼짐은 외곽선. ✓는 색 말고도 상태를 말해주는 두 번째 단서다 */}
       <div className="flex flex-wrap gap-1.5">
         {CATEGORIES.filter((c) => c !== "etc").map((c) => {
           const on = categories.includes(c);
@@ -65,7 +59,6 @@ export function ListControls({
             e.preventDefault();
             push((p) => (text.trim() ? p.set("q", text.trim()) : p.delete("q")));
           }}
-          // `items-stretch`라 입력칸과 버튼의 높이가 서로 맞는다 — 둘의 기본 높이는 다르다
           className="flex items-stretch gap-1"
         >
           <input

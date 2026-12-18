@@ -17,12 +17,6 @@ async function origin(): Promise<string> {
   return `${proto}://${host}`;
 }
 
-/**
- * 이메일+비밀번호 회원가입 — 계정을 새로 만든다.
- *
- * 익명 uid를 유지하는 승격(`updateUser`)이 아니다 — 단순 가입이다. 이전 익명 세션의
- * 조건·판정은 이어지지 않는다(마이그레이션을 만들지 않기로 함, 기존 OTP 로그인과 동일한 정책).
- */
 export async function signUpWithEmailPassword(_prev: PasswordState, formData: FormData): Promise<PasswordState> {
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
@@ -50,13 +44,10 @@ export async function signUpWithEmailPassword(_prev: PasswordState, formData: Fo
     return { ok: false, message: `가입하지 못했습니다: ${error.message}` };
   }
 
-  // 보안상 이미 가입된(확인 완료된) 이메일도 에러 없이 성공 응답을 준다 — identities가 비어 있으면 그 경우다.
   if (data.user && data.user.identities && data.user.identities.length === 0) {
     return { ok: false, message: "이미 가입된 이메일입니다. 로그인해 주세요." };
   }
 
-  // 이메일 확인이 켜져 있으면 여기서 아직 세션이 없어 RLS로는 못 쓴다 — service_role로 우회한다.
-  // 계정 자체는 이미 만들어졌으므로 이 저장이 실패해도 가입 전체를 실패로 돌리지 않는다.
   if (data.user) {
     const { error: profileError } = await createAdminClient()
       .from("profiles")
@@ -73,7 +64,6 @@ export async function signUpWithEmailPassword(_prev: PasswordState, formData: Fo
   return { ok: true, message: "" };
 }
 
-/** 이메일+비밀번호로 로그인한다. */
 export async function signInWithEmailPassword(_prev: PasswordState, formData: FormData): Promise<PasswordState> {
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");

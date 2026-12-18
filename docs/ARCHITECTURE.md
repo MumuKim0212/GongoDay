@@ -121,7 +121,8 @@ create table policies (
   org_name      text,     -- 소관/주관 기관 (AI 입력에 포함)
   org_type      text,     -- 정부24 소관기관유형
   keywords      text,
-  apply_period  text,     -- 파싱하지 않고 원문 그대로
+  apply_period  text,     -- 원문 그대로
+  apply_end     date,     -- 날짜 구간만 있을 때의 마감일. 해석 못 하면 null (DECISIONS §5.4)
   biz_period_etc text,
   source_url    text,
 
@@ -332,10 +333,12 @@ sync_runs : id, source, started_at, finished_at,
 | 테이블 | SELECT | INSERT / UPDATE / DELETE |
 |---|---|---|
 | `policies` | anon + authenticated | **없음** — `service_role`만 |
-| `profiles` / `scraps` | 본인 행만 | 본인 행만 |
+| `profiles` | 본인 행만 | **없음** — 서버 액션이 `service_role`로 (DECISIONS §8.2) |
+| `scraps` | 본인 행만 | 본인 행만 |
 | `verdicts` | **없음** — `service_role`만 | **없음** — `service_role`만 |
 | `sync_runs` | anon + authenticated | **없음** — `service_role`만 |
 | `verdict_runs` / `app_settings` | **없음** — `service_role`만 | **없음** — `service_role`만 |
+| `ai_quota` | **없음** — `service_role`만 | **없음** — `service_role`만 |
 | `telegram_link_tokens` / `telegram_notified` / `notify_runs` | **없음** — `service_role`만 | **없음** — `service_role`만 (§11) |
 
 `policies`에 클라이언트 write 정책을 아예 만들지 않는다. `verdicts`는 사용자별이 아니라 조건별 공유 캐시라 '본인 행만'이 성립하지 않는다 — 읽기까지 `service_role`로 돌린다 (§2.3).
@@ -427,7 +430,7 @@ else                              → is_nationwide = true   ← 판별 실패�
 > ⚠️ **실패율은 0.9%가 아니라 15.4%였다** (비중앙 9,911건 중 1,528건). 표본 추정이 틀렸다 —
 > `공공기관` 100% · `지방출자_출연기관` 82% · `지방공기업` 79.5%가 시도명으로 시작하지 않는다.
 > 기관명 안쪽 부분문자열 매칭(`region.ts`의 `fallback()`)으로 **11.3%(1,122건)까지 낮췄다.**
-> 규칙을 좁게 잡은 이유는 그 함수의 주석에 있다 — **오탐은 정책을 숨긴다.**
+> 규칙을 좁게 잡은 이유는 [DECISIONS.md](DECISIONS.md) §4.2에 있다 — **오탐은 정책을 숨긴다.**
 >
 > 그래도 `재단법인강원인재원`처럼 **기관명이 약칭(`강원`)만 쓰는** 경우가 남는다. 이때는 정책명이
 > `2026년 강원특별자치도 …`로 정식 명칭을 쓴다. 정책명을 마지막 신호로 추가해 **22건을 회수했다**
@@ -985,10 +988,10 @@ export function locateQuote(sourceText: string, quote: string):
 
 ### 5.5 프로필 서명 (`lib/verdict/signature.ts`)
 
-**모델에 실제로 넘긴 문자열에서 뽑는다.** 서명은 `p=<buildProfileText()의 FNV-1a>|r=<프롬프트 지문>` 두 조각이다.
+**모델에 실제로 넘긴 문자열에서 뽑는다.** 서명은 `p=<buildProfileText()의 SHA-256>|r=<SYSTEM_PROMPT·모델명·GATE_VERSION의 SHA-256>` 두 조각이고, 각각 앞 128비트를 쓴다.
 
 ```
-p=t23s60|r=1euan9e
+p=<hex 32자>|r=<hex 32자>
 ```
 
 ★ **필드를 나열하다가 여기로 바꿨다.** 예전에는 `b=1998|g=|sd=11|…`처럼 프로필 칸을 하나씩 적었는데, 그러면 **프롬프트 조립이 바뀔 때 이 목록이 따라오지 않는다.** 실제로 그 틈으로 샌 값이 나이다 — 조립은 `birth_year`에서 **현재 연도로 나이를 계산해** 넣는데(`- 나이: 28세 (1998년생)`) 서명은 `birth_year`만 봤다. 그래서 **해가 바뀌어도 서명이 그대로라, 1월 1일을 넘긴 뒤에도 "27세 기준"으로 낸 옛 판정이 그대로 나왔다.** 조립 결과를 그대로 지문으로 삼으면 이 종류의 어긋남이 구조적으로 생기지 않는다 — 조립에 들어가는 것이 곧 서명에 들어가는 것이다.
@@ -1001,7 +1004,7 @@ p=t23s60|r=1euan9e
 
 배열은 **조립에 넘기기 전에 정렬한다** — 선택 순서가 달라도 같은 조건이면 같은 서명이어야 한다. 조립은 받은 순서를 그대로 쓰므로 정렬은 서명 쪽 책임이다.
 
-**프롬프트도 판정 입력이라 서명에 넣는다.** 서명 뒤쪽의 `r=<지문>`이 `SYSTEM_PROMPT`의 FNV-1a 해시다. 이게 없으면 **규칙을 바꿔도 캐시가 살아남아 옛 판정이 새 규칙인 척한다** — `checks`를 추가했을 때 실제로 그럴 뻔했다(옛 판정 62건이 전부 `checks` 없이 2점으로 잡혔다). 모델이 채울 필드는 프롬프트에 설명이 있어야 채우므로, 응답 스키마를 따로 넣지 않고 프롬프트 문자열 하나만 본다.
+**프롬프트도 판정 입력이라 서명에 넣는다.** 서명 뒤쪽의 `r=<지문>`에 `SYSTEM_PROMPT`가 들어간다. 이게 없으면 **규칙을 바꿔도 캐시가 살아남아 옛 판정이 새 규칙인 척한다** — `checks`를 추가했을 때 실제로 그럴 뻔했다(옛 판정 62건이 전부 `checks` 없이 2점으로 잡혔다). 모델이 채울 필드는 프롬프트에 설명이 있어야 채우므로, 응답 스키마를 따로 넣지 않고 프롬프트 문자열 하나만 본다.
 
 **⚠️ 판정을 저장할 때뿐 아니라 읽을 때도 서명을 건다.** 목록이 `verdicts`를 서명 없이 읽으면 프로필을 고친 뒤에도 옛 판정이 배지에 그대로 붙어 **새 조건으로 판정한 것처럼 보인다.** 라우트는 서명을 제대로 써도 화면에서만 어긋나므로 사용자는 알 수 없다. 서명 대상 칸은 `SIGNATURE_COLUMNS`로 한 곳에 둔다 — 칸이 빠지면 그 값이 서명에 안 들어가 같은 사고가 난다.
 
@@ -1174,7 +1177,8 @@ p=t23s60|r=1euan9e
 | `GEMINI_API_KEY` | **서버 전용** | 판정 실측 비교용 (§5.1.3) — `decide.ts`는 안 쓴다 |
 | `YOUTH_API_KEY` | **서버 전용** | 온통청년 `apiKeyNm` (쿼리) |
 | `GOV24_API_KEY` | **서버 전용** | 정부24 `Authorization` **헤더** |
-| `ADMIN_SLUG` | **서버 전용** | 운영 현황 화면 경로 (`/admin/<값>`). **비우면 `/admin`이 잠금 없이 열린다.** 로컬·배포 같은 규칙 |
+| `AI_DAILY_LIMIT_PER_USER` / `AI_DAILY_LIMIT_GLOBAL` | **서버 전용** | AI 판정 하루 상한 (기본 100 / 2000) |
+| `ADMIN_SLUG` | **서버 전용** | 운영 현황 화면 경로 (`/admin/<값>`). **비우면 `/admin`은 전부 404다.** 로컬·배포 같은 규칙 |
 | `TELEGRAM_BOT_TOKEN` | **서버 전용** | 텔레그램 발송·웹훅 (§11) |
 | `TELEGRAM_BOT_USERNAME` | **서버 전용** | 딥링크 URL 조립 |
 | `TELEGRAM_WEBHOOK_SECRET` | **서버 전용** | 웹훅 요청 검증 |
@@ -1210,18 +1214,17 @@ p=t23s60|r=1euan9e
 pg_cron이 두 소스 수집 4분 뒤에 호출한다 (`supabase/cron.sql`, 매시 5·25·45분 UTC). `/api/sync`와 인증이 같다(`CRON_SECRET` Bearer).
 
 ```
-notify_checked_at이 null인 정책을 created_at 오름차순으로 조회 (최대 MAX_POLICIES건 + 1로 "더 남았는지" 판별)
-  → 텔레그램 연동 사용자 전체 조회, profileSignature()로 묶는다
-  → (정책, 서명) 조합을 verdicts 캐시로 우선 채운다 — /api/verdicts와 같은 캐시를 그대로 재사용
-  → 캐시 미스만 applyGate() → 통과분 callAndValidate() (AI_CONCURRENCY건씩) → verdicts에 upsert
-  → 정책 × 서명이 아니라 정책 × 사용자 단위로: scoreOf(verdict) >= telegram_notify_min_score
-    이고 telegram_notified에 없는 조합만 발송, 성공하면 이력에 기록
-  → 처리한 정책에 notify_checked_at을 찍는다 (판정 실패한 정책은 빼고)
+마감일이 지난 미처리 정책은 판정 없이 notify_checked_at을 찍는다
+notify_checked_at이 null인 정책을 created_at 오름차순으로 조회 (최대 MAX_POLICIES건)
+  → 텔레그램 연동 사용자 전체 조회, 프로필을 정규화한 뒤 profileSignature()로 묶는다
+  → 정책 5개씩: 캐시 → applyGate() → AI 10건씩(한도 예약 후), 묶음마다 verdicts에 저장
+  → scoreOf(verdict) >= telegram_notify_min_score 이고 telegram_notified에 없으면 발송, 건마다 이력 기록
+  → 모든 조합의 판정과 발송 시도가 끝난 정책에만 notify_checked_at을 찍는다
 ```
 
 **"신규 정책"의 기준은 시간 커서가 아니라 정책 행의 표시(`policies.notify_checked_at`)다.** `fetched_at`은 재수집 때마다 갱신되어(§2.1) 기준으로 못 쓰고, `created_at`도 **커서로는 못 쓴다** — `now()`는 문장 단위로 고정이라 수집이 한 번에 100건을 upsert하면(§4) 그 100건의 `created_at`이 전부 같다. `created_at > 마지막 값`으로 넘어가는 순간 같은 시각의 나머지가 통째로, 조용히 누락된다. `created_at`은 "오래된 것부터"라는 순서 기준으로만 남는다.
 
-**표시는 발송까지 끝난 뒤에 찍는다.** 실행이 60초 상한에 걸려 끊기면 그 정책들은 표시되지 않은 채 남아 다음 배치가 그대로 다시 본다 — 판정은 `verdicts` 캐시에, 발송은 `telegram_notified`에 이미 남아 있어 AI 호출도 중복 발송도 늘지 않는다. 반대로 커서였다면 실행 중간 상태(`cursor_after`가 아직 null인 행)를 다음 배치가 "커서 없음"으로 읽어 **맨 처음부터 다시 시작**했다.
+**표시는 발송까지 끝난 뒤에 찍는다.** 30초가 지나면 새 AI 묶음을, 50초가 지나면 새 발송을 시작하지 않는다. 남은 정책은 다음 배치가 이어서 처리한다. 발송과 이력 기록 사이에 함수가 죽으면 그 1건은 중복될 수 있다.
 
 **캐시는 `/api/verdicts`와 완전히 같은 `verdicts` 테이블을 쓴다.** 서명이 같은 사용자는 (정책, 서명) 조합 하나로 커버되므로, 연동 사용자가 늘어도 조건이 겹치는 만큼 AI 호출은 늘지 않는다.
 

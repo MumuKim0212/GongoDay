@@ -1,12 +1,3 @@
-/**
- * 텔레그램 봇 웹훅을 등록한다. 배포 URL이 정해진 뒤 운영자가 한 번 실행한다.
- *
- *   node scripts/telegram-set-webhook.mjs
- *
- * `.env.local`의 TELEGRAM_BOT_TOKEN·TELEGRAM_WEBHOOK_SECRET을 읽어
- * `https://<SYNC_URL>/api/telegram/webhook`을 setWebhook으로 등록한다.
- * 시크릿을 같이 등록해야 웹훅 라우트가 `X-Telegram-Bot-Api-Secret-Token` 헤더로 검증할 수 있다.
- */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

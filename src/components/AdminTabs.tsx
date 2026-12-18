@@ -2,10 +2,6 @@
 
 import { useState } from "react";
 
-/**
- * 운영 화면 섹션을 탭으로 나눈다. 데이터는 서버가 한 번에 다 읽어 각 탭의 `content`로 넘기고,
- * 여기서는 어떤 탭을 보여줄지만 클라이언트 상태로 고른다 — 탭을 눌러도 서버를 다시 부르지 않는다.
- */
 export function AdminTabs({ tabs }: { tabs: { key: string; label: string; content: React.ReactNode }[] }) {
   const [active, setActive] = useState(tabs[0]?.key);
 
