@@ -44,7 +44,7 @@
 
 ```
 @supabase/ssr  +  src/proxy.ts (세션 쿠키 갱신 + 첫 방문 익명 로그인)
-   ├─ proxy: 세션이 없으면 signInAnonymously() → 쿠키에 세션 기록  ← 화면 요청에서만
+   ├─ proxy: 세션이 없으면 signInAnonymously() → 쿠키에 세션 기록  ← 브라우저가 화면을 열 때만
    └─ 서버 컴포넌트 / 라우트 핸들러: 쿠키에서 세션 복원 → auth.uid()
 ```
 
@@ -57,6 +57,10 @@
 > 크롤러도 같은 성질이라 `app/robots.txt`가 훑을 표면을 랜딩 하나로 줄인다. `/policies/*`는
 > 13,662개가 전부 `force-dynamic`이라, 통째로 크롤링되면 그 수만큼 익명 유저가 생기고
 > Supabase도 같은 횟수로 맞는다.
+>
+> **robots.txt를 안 지키는 요청도 있다.** 피드(§12)의 `page_url`을 여는 에이전트, 링크 미리보기 봇이 그렇다.
+> 그래서 proxy는 `Sec-Fetch-Dest: document`를 보낸 요청, 즉 브라우저가 화면을 여는 경우에만 세션을 만든다.
+> 이 헤더가 없는 옛 브라우저(Safari 16.4 미만)는 목록·상세는 보이지만 스크랩을 할 수 없다.
 
 > **Next 16에서 `middleware.ts`가 `proxy.ts`로 이름이 바뀌었다** (export 이름도 `proxy`). 동작은 같고, 기본 런타임이 Node.js다.
 >

@@ -270,6 +270,27 @@ check((await tool({ sido: "99" })).body.result.isError === true, "MCP도 잘못�
 const batch = await rpc([{ jsonrpc: "2.0", id: 1, method: "tools/list" }]);
 same([batch.status, batch.body.error.code, dbReads], [400, -32600, 1], "묶음 요청은 거절 (호출 제한 우회)");
 
+// Which requests make the proxy create an anonymous user.
+process.env.NEXT_PUBLIC_SUPABASE_URL ??= "http://supabase.test";
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= "test-anon";
+const { proxy } = await import("../src/proxy");
+const { NextRequest } = await import("next/server");
+const realFetch = globalThis.fetch;
+let signups = 0;
+globalThis.fetch = async (input) => {
+  if (String(input).includes("/auth/v1/signup")) signups++;
+  return Response.json({});
+};
+const signupsFor = async (path: string, dest?: string) => {
+  signups = 0;
+  await proxy(new NextRequest(`https://x.test${path}`, { headers: dest ? { "sec-fetch-dest": dest } : {} }));
+  return signups;
+};
+same(await signupsFor("/policies/1", "document"), 1, "브라우저가 화면을 열면 익명 세션을 만든다");
+same(await signupsFor("/policies/1"), 0, "에이전트·크롤러 요청에는 만들지 않는다");
+same(await signupsFor("/api/events", "document"), 0, "API 주소에는 만들지 않는다");
+globalThis.fetch = realFetch;
+
 for (const label of failed) console.log(`  ✗ ${label}`);
 console.log(`\n${passed}/${passed + failed.length} 통과`);
 process.exit(failed.length ? 1 : 0);

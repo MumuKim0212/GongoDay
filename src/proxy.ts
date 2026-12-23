@@ -27,7 +27,10 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user && !request.nextUrl.pathname.startsWith("/api/")) {
+  // Only a browser opening a page gets a user: agents, crawlers and link previews send no cookie back.
+  const isPageVisit =
+    request.headers.get("sec-fetch-dest") === "document" && !request.nextUrl.pathname.startsWith("/api/");
+  if (!user && isPageVisit) {
     await supabase.auth.signInAnonymously();
   }
 
