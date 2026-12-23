@@ -40,6 +40,47 @@
 
 텔레그램은 `/profile`에서 딥링크로 연결하고, 매시간 크론이 수집 다음 단계로 새 정책만 판정해 고른 점수 이상인 것만 보냅니다. 자세한 설계 근거는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §11을 참고하세요.
 
+## 에이전트에 연동
+
+개인비서 같은 에이전트가 새 공고를 주기적으로 읽어 갈 수 있습니다. 로그인과 API 키는 없습니다.
+
+**1. MCP 연결** — 주소는 `https://gongoday.vercel.app/api/mcp`입니다.
+
+- claude.ai: `Customize` → `Connectors` → `Add custom connector`에 주소를 넣습니다.
+- Claude Code:
+
+  ```bash
+  claude mcp add --scope user --transport http gongoday https://gongoday.vercel.app/api/mcp
+  ```
+
+- 다른 클라이언트: 원격 MCP(Streamable HTTP)를 지원하면 같은 주소를 씁니다.
+
+**2. 지시하기** — 커서 사용법은 도구 설명에 들어 있어, 내 조건과 커서 저장 위치만 알려주면 됩니다.
+
+```text
+gongoday에서 새 지원 공고를 확인해서 내 조건에 맞는 것만 알려줘.
+조건: 서울, 1998년생, 구직 중, 관심은 주거와 일자리.
+커서는 gongoday-cursor.txt에 저장하고 다음에 이어서 써.
+```
+
+**3. 주기 실행** — 서버는 먼저 알려주지 않습니다. 에이전트의 예약 작업 기능으로 하루 한 번 정도 실행합니다.
+
+MCP를 쓰지 않으면 같은 데이터를 HTTP로 읽습니다.
+
+```bash
+curl "https://gongoday.vercel.app/api/events?after=now"                                   # 처음: next_cursor만 받는다
+curl "https://gongoday.vercel.app/api/events?sido=11&category=housing&after=<next_cursor>" # 이후: 새 공고만
+```
+
+알아둘 점:
+
+- `after=now`로 시작하면 이미 열려 있는 공고는 오지 않습니다. 기존 공고는 웹에서 확인합니다.
+- 서버는 어디까지 받았는지 기억하지 않습니다. 커서를 잃으면 처음부터 다시 받습니다.
+- 새 공고만 옵니다. 원문 수정이나 마감 연장은 다시 오지 않습니다.
+- IP당 60초에 60회를 넘으면 `403`입니다. 1분 뒤 다시 부릅니다.
+
+파라미터와 설계는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §12를 참고하세요.
+
 ## 실행
 
 ```bash
