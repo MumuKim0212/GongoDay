@@ -1,6 +1,8 @@
 import { runNotifyBatch, type NotifyDeps, type NotifyPolicy, type NotifyStats, type Recipient } from "../src/lib/notify/batch";
 import { applyEndDate, isExpired, needsPeriodCheck, todayInSeoul } from "../src/lib/policies/deadline";
+import { afterFilter, cursorNow, encodeCursor, parseFeedQuery, toEvent } from "../src/lib/policies/feed";
 import { normalizeProfile } from "../src/lib/profile/normalize";
+import { createFeedMcp } from "../src/lib/policies/mcp";
 import { safeRedirectPath } from "../src/lib/redirect";
 import { toCategories } from "../src/lib/sources/category";
 import * as gov24 from "../src/lib/sources/gov24";
@@ -180,6 +182,93 @@ const slow = await notify({ callMs: 4000, sendMs: 2000, quota: 1000 });
 check(slow.runs > 1, `느리면 여러 번에 나눠 처리한다 — ${slow.runs}`);
 same([slow.calls, slow.sends, slow.checked], [12, 12, 12], "나눠 처리해도 호출과 발송이 중복되지 않는다");
 same(await notify({ callMs: 100, sendMs: 100, quota: 3 }), { calls: 3, sends: 3, runs: 1, checked: 3, sent: 3 }, "한도를 넘긴 정책은 남겨 둔다");
+
+const feed = (query: string) => parseFeedQuery(new URLSearchParams(query));
+const cursor = { createdAt: "2026-12-18T06:43:33.123456+00:00", id: "0f8fad5b-d9cb-469f-a165-70867728950e" };
+same(feed(""), { sido: null, categories: [], after: null, limit: 50 }, "피드 기본값");
+same(
+  feed(`sido=11&category=job,housing&limit=10&after=${encodeCursor(cursor)}`),
+  { sido: "11", categories: ["job", "housing"], after: cursor, limit: 10 },
+  "피드 조건과 커서 (마이크로초 보존)",
+);
+same(feed(`after=${cursorNow(new Date("2026-12-22T00:00:00Z"))}`), {
+  sido: null,
+  categories: [],
+  after: { createdAt: "2026-12-22T00:00:00.000Z", id: "ffffffff-ffff-ffff-ffff-ffffffffffff" },
+  limit: 50,
+}, "지금부터 구독하는 커서는 다시 읽힌다");
+for (const bad of [
+  "sido=99",
+  "sido=toString",
+  "category=job,x",
+  "limit=0",
+  "limit=101",
+  "limit=1.5",
+  "after=",
+  "after=abc",
+  `after=${encodeCursor({ ...cursor, id: `${cursor.id},id.neq.x` })}`,
+  `after=${encodeCursor({ ...cursor, createdAt: '2026-12-18T00:00:00Z",id.neq."x' })}`,
+  `after=${encodeCursor({ ...cursor, createdAt: "2026-99-99T00:00:00Z" })}`,
+]) {
+  check("error" in feed(bad), `잘못된 피드 요청 거절 ${bad}`);
+}
+same(
+  afterFilter(cursor),
+  `created_at.gt."${cursor.createdAt}",and(created_at.eq."${cursor.createdAt}",id.gt.${cursor.id})`,
+  "같은 시각의 행은 id로 이어 읽는다",
+);
+const event = toEvent(
+  {
+    ...policies[0],
+    source: "gov24",
+    categories: ["job"],
+    apply_end: null,
+    apply_method_text: "방문",
+    document_text: null,
+    source_url: null,
+    source_updated_at: null,
+    created_at: cursor.createdAt,
+    age_max: 120,
+    eligibility_codes: { gender: ["JA0101"], income: ["JA0201"], no_limit: ["income"], unknown: { a: 1 } },
+  },
+  "https://x.test",
+);
+same(event.eligibility.conditions, { gender: ["남성"] }, "코드는 라벨로, 제한 없음과 의미 불명 코드는 뺀다");
+same([event.eligibility.age_max, event.page_url], [null, "https://x.test/policies/p0"], "120세는 상한 없음");
+
+// Any PostgREST builder call returns the same chain; awaiting it yields no rows.
+let dbReads = 0;
+const chain: object = new Proxy({}, {
+  get: (_, key) =>
+    key === "then"
+      ? (resolve: (v: unknown) => void) => (dbReads++, resolve({ data: [], error: null }))
+      : () => chain,
+});
+const mcp = createFeedMcp(async () => ({ from: () => chain }) as never);
+const rpc = async (message: unknown) => {
+  const res = await mcp(new Request("https://x.test/api/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify(message),
+  }));
+  const text = await res.text();
+  const json = text.startsWith("{") ? text : (/^data: (.*)$/m.exec(text)?.[1] ?? "null");
+  return { status: res.status, body: JSON.parse(json) };
+};
+const tool = (args: object) =>
+  rpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_new_policies", arguments: args } });
+
+const listed = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+same(listed.body.result.tools.map((t: { name: string }) => t.name), ["list_new_policies"], "MCP 도구 목록");
+const fed = await tool({ sido: "11", category: ["housing"] });
+same(
+  [fed.body.result.isError, JSON.parse(fed.body.result.content[0].text), dbReads],
+  [false, { events: [], next_cursor: null, has_more: false }, 1],
+  "MCP 도구가 피드를 읽는다",
+);
+check((await tool({ sido: "99" })).body.result.isError === true, "MCP도 잘못된 sido를 거절");
+const batch = await rpc([{ jsonrpc: "2.0", id: 1, method: "tools/list" }]);
+same([batch.status, batch.body.error.code, dbReads], [400, -32600, 1], "묶음 요청은 거절 (호출 제한 우회)");
 
 for (const label of failed) console.log(`  ✗ ${label}`);
 console.log(`\n${passed}/${passed + failed.length} 통과`);

@@ -56,7 +56,7 @@ export function defaultFilters(): ListFilters {
   };
 }
 
-function applyFilters(
+export function applyFilters(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST 빌더는 체이닝마다 타입이 바뀐다
   query: any,
   f: ListFilters,

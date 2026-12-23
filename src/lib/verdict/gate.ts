@@ -37,7 +37,7 @@ type CheckedGroup = "gender" | "income" | "situation" | "business";
 
 export const INDIVIDUAL_AUDIENCES = ["개인", "소상공인", "가구"];
 
-const NO_AGE_LIMIT = 120;
+export const NO_AGE_LIMIT = 120;
 
 export const AGE_SLACK = 1;
 
