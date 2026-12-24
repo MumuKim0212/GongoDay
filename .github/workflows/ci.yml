@@ -33,3 +33,11 @@ jobs:
       - name: 판정 규칙 (게이트 · 인용 검증 · 서명 · 점수)
         if: always()
         run: npm test
+
+      # 빌드는 이 값이 있는지만 보고 접속하지 않는다
+      - name: build
+        if: always()
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci

@@ -1,7 +1,8 @@
 const BASE = "http://local.invalid";
 
-export function safeRedirectPath(value: string | null | undefined, fallback: string): string {
-  if (!value || !value.startsWith("/")) return fallback;
+// Takes whatever came in the URL: a repeated parameter arrives as an array.
+export function safeRedirectPath(value: unknown, fallback: string): string {
+  if (typeof value !== "string" || !value.startsWith("/") || !URL.canParse(value, BASE)) return fallback;
 
   const url = new URL(value, BASE);
   if (url.origin !== BASE || url.pathname.startsWith("//")) return fallback;

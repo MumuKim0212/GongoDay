@@ -13,7 +13,7 @@
 ## 기술 스택
 
 - **Frontend / Server** — Next.js 16 (App Router, Server Components), React 19, TypeScript, Tailwind CSS 4
-- **DB / Auth** — Supabase (Postgres, RLS, 익명 로그인)
+- **DB / Auth** — Supabase (Postgres, RLS, 이메일 로그인, 스크랩용 익명 로그인)
 - **AI** — OpenAI API (구조화 출력으로 판정)
 - **외부 데이터** — 온통청년 청년정책 API, 정부24 공공서비스정보 API(odcloud)
 - **배포 / 자동화** — Vercel, Supabase pg_cron(20분 간격 수집 트리거)
@@ -23,7 +23,7 @@
 1. **목록** — 여러 공고를 한 테이블에 모아 최신순으로, 사용자가 등록한 조건으로 공고를 정리합니다.
 2. **판정** — 현재 페이지 10건을 `해당 / 애매 / 아님`으로 판정합니다. **코드로 답이 나오는 조건은 AI를 부르지 않고**, 나머지만 AI가 판정합니다.
 3. **상세** — 판정에 쓰인 원문을 그대로 보여주고 인용 구간을 하이라이트합니다.
-4. **텔레그램 알림** — 로그인한 계정은 텔레그램을 연결하고 알림 받을 최소 점수(1~5)를 고를 수 있습니다. 매시간 수집 직후 새로 들어온 정책만 판정해, 고른 점수 이상이면 텔레그램으로 보내드립니다.
+4. **텔레그램 알림** — 로그인한 계정은 텔레그램을 연결하고 알림 받을 최소 점수(1~5)를 고를 수 있습니다. 20분마다 수집 직후 새로 들어온 정책만 판정해, 고른 점수 이상이면 텔레그램으로 보내드립니다.
 5. **에이전트용 피드** — `GET /api/events`로 새 공고를 구조화된 JSON으로 읽어 갑니다. MCP 클라이언트는 `/api/mcp`를 등록해 같은 데이터를 `list_new_policies` 도구로 씁니다. 로그인·프로필 저장·AI 호출이 없습니다.
 
 ## 어떻게 동작하나
@@ -38,7 +38,7 @@
        → 같은 조건 + 같은 정책 조합은 캐시 재사용(재호출 없음)
 ```
 
-텔레그램은 `/profile`에서 딥링크로 연결하고, 매시간 크론이 수집 다음 단계로 새 정책만 판정해 고른 점수 이상인 것만 보냅니다. 자세한 설계 근거는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §11을 참고하세요.
+텔레그램은 `/profile`에서 딥링크로 연결하고, 20분마다 크론이 수집 다음 단계로 새 정책만 판정해 고른 점수 이상인 것만 보냅니다. 자세한 설계 근거는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §11을 참고하세요.
 
 ## 에이전트에 연동
 
@@ -91,7 +91,7 @@ npm run dev
 
 운영 화면은 `/admin/<ADMIN_SLUG 값>`입니다. `ADMIN_SLUG`가 비어 있으면 열리지 않습니다(404).
 
-`supabase/schema.sql`이 스키마의 단일 진실 원천입니다. 정책 데이터는 **20분마다 Supabase pg_cron**(`supabase/cron.sql`)이 `POST /api/sync`를 쳐서 조회하고, 4분 뒤 `POST /api/notify`를 쳐서 텔레그램 알림 배치를 돌립니다. 새 환경에서는 [docs/DECISIONS.md](docs/DECISIONS.md) §1.2대로 Vault에 `CRON_SECRET`을 넣은 뒤 `cron.sql`을 한 번 실행해야 합니다. `.github/workflows/sync.yml`은 손으로 한 번 돌려볼 때만 씁니다. 텔레그램 봇을 쓰려면 `.env.local`에 `TELEGRAM_*` 값을 채운 뒤 `node scripts/telegram-set-webhook.mjs`로 웹훅을 한 번 등록해야 합니다.
+`supabase/schema.sql`이 스키마의 단일 진실 원천입니다. 정책 데이터는 **20분마다 Supabase pg_cron**(`supabase/cron.sql`)이 `POST /api/sync`를 쳐서 조회하고, 4분 뒤 `POST /api/notify`를 쳐서 텔레그램 알림 배치를 돌립니다. 새 환경에서는 [docs/DECISIONS.md](docs/DECISIONS.md) §1.2대로 Vault에 `CRON_SECRET`을 넣고, `cron.sql`의 `app_url`을 새 주소로 바꾼 뒤 한 번 실행해야 합니다. `.github/workflows/sync.yml`은 손으로 한 번 돌려볼 때만 씁니다. 텔레그램 봇을 쓰려면 `.env.local`에 `TELEGRAM_*` 값을 채운 뒤 `node scripts/telegram-set-webhook.mjs`로 웹훅을 한 번 등록해야 합니다.
 
 ## 문서
 
@@ -106,13 +106,15 @@ npm run dev
 각 기능의 검증 항목을 실제로 돌려 확인합니다 (`npm run dev` 필요).
 
 ```bash
-npm test                                # 네트워크 없이: 판정 순수 함수 68항목 + 단위 검사 72항목
+npm test                                # 네트워크 없이: 판정 순수 함수 69항목 + 단위 검사 108항목
 npx tsx scripts/query-check.mts         # 목록 1차 필터 17항목
-npx tsx scripts/profile-check.mts       # 프로필 저장·세션 격리 21항목
-npx tsx scripts/verdict-api-check.mts   # 판정 API·캐시·배지 20항목
+npx tsx scripts/profile-check.mts       # 프로필 저장·이름 표시·동의·계정 삭제·세션 격리 29항목
+npx tsx scripts/verdict-api-check.mts   # 판정 API·캐시·배지 19항목
 npx tsx scripts/detail-check.mts        # 인용 하이라이트 22항목
-npx tsx scripts/release-check.mts       # 첫 방문자 흐름 + 예외 매트릭스 38항목
+npx tsx scripts/release-check.mts       # 첫 방문자 흐름 + 예외 매트릭스 39항목
 ```
+
+`npm test`와 `query-check`를 뺀 나머지는 임시 회원을 만들거나 저장된 판정을 바꿉니다. **운영 DB에서 돌리지 않습니다.** 개발용 Supabase 프로젝트를 쓰는 방법은 [docs/DECISIONS.md](docs/DECISIONS.md) §12에 있습니다.
 
 ## AI 판정의 신뢰성 설계
 

@@ -1,5 +1,7 @@
-import { scoreHint, scoreLabel, type Score } from "@/lib/verdict/score";
-import type { Verdict } from "@/lib/verdict/validate";
+import { badgeHint, scoreLabel, scoreOf, type Score } from "@/lib/verdict/score";
+import type { DecidedVerdict } from "@/lib/verdict/validate";
+
+export const JUDGE_FAILED = "서버 오류로 적합도 판정에 실패했습니다.";
 
 export function SourceKicker({ source }: { source: "youth" | "gov24" }) {
   return <span className="card-kicker">{source === "youth" ? "온통청년" : "정부24"}</span>;
@@ -13,47 +15,42 @@ const SCORE_TAG: Record<Score, string> = {
   1: "tag-quiet",
 };
 
-export function ScoreBadge({
-  score,
-  checkCount,
-  verdict,
-  reason,
-}: {
-  score: Score;
-  checkCount: number;
-  verdict: Verdict;
-  reason: string | null;
-}) {
-  const hint = scoreHint(verdict, reason, score);
+export function ScoreBadge({ verdict }: { verdict: DecidedVerdict }) {
+  const score = scoreOf(verdict);
   return (
     <button type="button" className={`tag group relative shrink-0 ${SCORE_TAG[score]}`}>
       <span className="tabular-nums font-semibold" aria-hidden>
         {score}점.
       </span>
       <span className="sr-only">5점 만점에 {score}점 — </span>
-      {scoreLabel(score, checkCount)}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 w-max max-w-[220px] rounded-sm bg-[var(--ink)] px-2 py-1.5 text-left text-micro whitespace-normal text-[var(--paper)] opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100"
-      >
-        {hint}
-      </span>
+      {scoreLabel(verdict)}
+      <Hint>{badgeHint(verdict)}</Hint>
     </button>
   );
 }
 
-export function ErrorBadge({ reason }: { reason: string | null }) {
+export function ErrorBadge() {
   return (
     <button type="button" className="tag group relative shrink-0 tag-danger">
       판정 에러
-      <span
-        aria-hidden
-        className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 w-max max-w-[220px] rounded-sm bg-[var(--ink)] px-2 py-1.5 text-left text-micro whitespace-normal text-[var(--paper)] opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100"
-      >
-        {reason ?? "서버 오류로 적합도 판정에 실패했습니다."}
-      </span>
+      <Hint>{JUDGE_FAILED}</Hint>
     </button>
   );
+}
+
+function Hint({ children }: { children: string }) {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 w-max max-w-[220px] rounded-sm bg-[var(--ink)] px-2 py-1.5 text-left text-micro whitespace-normal text-[var(--paper)] opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100"
+    >
+      {children}
+    </span>
+  );
+}
+
+export function ClosedBadge({ label }: { label: string }) {
+  return <span className="tag tag-quiet shrink-0">{label}</span>;
 }
 
 export function VerdictBadgeSkeleton() {

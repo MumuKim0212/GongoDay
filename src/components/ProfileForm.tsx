@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useState } from "react";
 
 import { saveProfile, type SaveState } from "@/app/profile/actions";
+import { submitWith } from "@/lib/form";
 import {
   BIRTH_YEAR_MIN,
   BUSINESS_STATUSES,
@@ -13,6 +15,7 @@ import {
   MEDIAN_INCOME_MONTHLY,
   MEDIAN_INCOME_SOURCE,
   MEDIAN_INCOME_YEAR,
+  SENSITIVE_CODES,
   SIDO_OPTIONS,
   SIGUNGU_OPTIONS,
   SITUATIONS,
@@ -24,6 +27,7 @@ const THIS_YEAR = new Date().getFullYear();
 const BIRTH_YEARS = Array.from({ length: THIS_YEAR - BIRTH_YEAR_MIN + 1 }, (_, i) => THIS_YEAR - i);
 
 export type ProfileValues = {
+  nickname: string | null;
   birth_year: number | null;
   gender: string | null;
   region_sido: string | null;
@@ -33,18 +37,44 @@ export type ProfileValues = {
   household: string[];
   business_status: string | null;
   interests: string[];
+  sensitive_agreed_at: string | null;
 };
+
+const isSensitive = (codes: unknown[]) => codes.some((c) => SENSITIVE_CODES.includes(String(c)));
 
 export function ProfileForm({ initial }: { initial: ProfileValues | null }) {
   const [state, formAction, pending] = useActionState<SaveState, FormData>(saveProfile, null);
   const [sido, setSido] = useState(initial?.region_sido ?? "");
   const [sigungu, setSigungu] = useState(initial?.region_sigungu ?? "");
   const [income, setIncome] = useState(initial?.income_bracket ?? "");
+  const [sensitive, setSensitive] = useState(() =>
+    isSensitive([...(initial?.situations ?? []), ...(initial?.household ?? [])]),
+  );
 
   const interests = initial?.interests ?? ["job", "housing"];
 
   return (
-    <form action={formAction} className="mt-6 space-y-7">
+    <form
+      action={formAction}
+      onSubmit={submitWith(formAction)}
+      onChange={(e) => {
+        const data = new FormData(e.currentTarget);
+        setSensitive(isSensitive([...data.getAll("situations"), ...data.getAll("household")]));
+      }}
+      className="mt-6 space-y-7"
+    >
+      <Section legend="이름(닉네임)">
+        <input
+          type="text"
+          name="nickname"
+          defaultValue={initial?.nickname ?? ""}
+          maxLength={20}
+          aria-label="이름(닉네임)"
+          className="input max-w-60"
+        />
+        <Hint>목록 오른쪽 위에 보이는 이름입니다. 판정에는 쓰지 않습니다.</Hint>
+      </Section>
+
       <Section legend="출생년도">
         <select
           name="birth_year"
@@ -143,6 +173,29 @@ export function ProfileForm({ initial }: { initial: ProfileValues | null }) {
           코드로 단정하지 않고 AI 판정의 참고 자료로만 씁니다.
         </Hint>
       </Section>
+
+      {sensitive ? (
+        <Section legend="민감정보 처리 동의">
+          <label className="text-small flex items-start gap-2">
+            <input
+              type="checkbox"
+              name="sensitive_agreed"
+              required
+              defaultChecked={Boolean(initial?.sensitive_agreed_at)}
+              className="mt-1"
+            />
+            <span>(필수) 건강·출신에 관한 항목을 자격 판정에 쓰는 데 동의합니다.</span>
+          </label>
+          <Hint>
+            장애인·질병/질환자·예비부모/난임·임산부·다문화가족·북한이탈주민이 해당합니다. 판정할 때 이름과 이메일
+            없이 OpenAI(미국)로 보냅니다. 항목을 끄고 저장하거나 탈퇴하면 지웁니다. 동의하지 않으려면 이 항목들을
+            꺼 주세요. 나머지 조건만으로도 판정합니다.{" "}
+            <Link href="/privacy" target="_blank" className="text-accent-ink underline">
+              개인정보 처리방침
+            </Link>
+          </Hint>
+        </Section>
+      ) : null}
 
       <Section legend="사업자 상황">
         <Radios name="business_status" options={BUSINESS_STATUSES} value={initial?.business_status} />

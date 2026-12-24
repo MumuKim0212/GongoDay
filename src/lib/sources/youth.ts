@@ -1,9 +1,13 @@
 import { applyEndDate } from "../policies/deadline";
 import { toCategories } from "./category";
 import { youthRegion } from "./region";
-import { age, emptyCodes, text, timestamp, type PolicyInsert } from "./types";
+import { FETCH_TIMEOUT_MS, age, emptyCodes, link, text, timestamp, type PolicyInsert } from "./types";
 
 const ENDPOINT = "https://www.youthcenter.go.kr/go/ythip/getPlcy";
+
+// aplyPrdSeCd in the official code table. 0057001 is a fixed period, and only that one fills aplyYmd.
+const ALWAYS_OPEN = "0057002";
+const CLOSED = "0057003";
 
 type Raw = Record<string, unknown>;
 
@@ -12,7 +16,7 @@ export async function fetchPage(page: number, size: number) {
   if (!key) throw new Error("환경 변수 YOUTH_API_KEY가 없습니다.");
 
   const url = `${ENDPOINT}?apiKeyNm=${encodeURIComponent(key)}&pageNum=${page}&pageSize=${size}&rtnType=json`;
-  const res = await fetch(url, { cache: "no-store" });
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`온통청년 HTTP ${res.status} (page ${page})`);
 
   const body = (await res.json()) as {
@@ -29,6 +33,15 @@ export async function fetchPage(page: number, size: number) {
     items: body.result?.youthPolicyList ?? [],
     totalCount: body.result?.pagging?.totCount ?? 0,
   };
+}
+
+function applyPeriod(r: Raw): string | null {
+  const period = text(r.aplyYmd);
+  if (period !== null) return period.replaceAll("\\N", ", ");
+  if (text(r.aplyPrdSeCd) !== ALWAYS_OPEN) return null;
+
+  const project = text(r.bizPrdEtcCn);
+  return project === null || project === "상시" ? "상시" : `상시 (사업기간 ${project})`;
 }
 
 export function toPolicy(raw: unknown): PolicyInsert {
@@ -75,10 +88,11 @@ export function toPolicy(raw: unknown): PolicyInsert {
     org_name: text(r.sprvsnInstCdNm),
     org_type: null,
     keywords: text(r.plcyKywdNm),
-    apply_period: text(r.aplyYmd),
+    apply_period: applyPeriod(r),
     apply_end: applyEndDate(text(r.aplyYmd)),
+    closed_reason: text(r.aplyPrdSeCd) === CLOSED ? "ended" : null,
     biz_period_etc: text(r.bizPrdEtcCn),
-    source_url: text(r.refUrlAddr1) ?? text(r.refUrlAddr2) ?? text(r.aplyUrlAddr),
+    source_url: link(r.refUrlAddr1) ?? link(r.refUrlAddr2) ?? link(r.aplyUrlAddr),
 
     raw: r,
     source_registered_at: timestamp(r.frstRegDt),

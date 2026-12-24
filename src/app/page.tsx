@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Fragment } from "react";
 
 import { ListControls } from "@/components/ListControls";
@@ -13,8 +14,10 @@ import { SIDO_NAMES } from "@/lib/sources/region";
 import { PAGE_SIZE, defaultFilters, fetchPolicies, type ListFilters } from "@/lib/policies/query";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { sessionUser } from "@/lib/supabase/session";
 import { lastFullSync } from "@/lib/sync/last-full";
 import type { Profile } from "@/lib/verdict/gate";
+import { buildProfileText } from "@/lib/verdict/prompt";
 import { SIGNATURE_COLUMNS, profileSignature } from "@/lib/verdict/signature";
 import type { DecidedVerdict } from "@/lib/verdict/validate";
 
@@ -28,41 +31,59 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
   const sp = await searchParams;
   const supabase = await createClient();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await sessionUser(supabase);
+  const isMember = user !== null && !user.isAnonymous;
 
-  const { data: profileRow } = user
+  const { data: profileRow } = isMember
     ? await supabase
         .from("profiles")
-        .select(`${SIGNATURE_COLUMNS}, interests`)
+        .select(`${SIGNATURE_COLUMNS}, interests, nickname`)
         .eq("id", user.id)
         .maybeSingle()
     : { data: null };
 
-  const row = profileRow as unknown as { interests: string[] } | null;
-  const profile = row ? { ...normalizeProfile(row), interests: row.interests } : null;
-  const isLoggedIn = user !== null && !user.is_anonymous;
+  const row = profileRow as unknown as { interests: string[]; nickname: string | null } | null;
+  const saved = row ? normalizeProfile(row) : null;
+  // Signing up saves a row with only a nickname: that is not a condition yet.
+  const profile = saved !== null && buildProfileText(saved) !== "" ? saved : null;
 
   const scrapsOnly = one(sp.scrap) === "1";
   const { data: scrapRows } = scrapsOnly && user
     ? await supabase.from("scraps").select("policy_id").eq("user_id", user.id)
     : { data: null };
 
+  const q = one(sp.q)?.trim() || null;
+  const showAll = q !== null && one(sp.all) === "1";
+  const chosen = parseCategories(one(sp.cat));
+
   const filters: ListFilters = {
     ...defaultFilters(),
     scrapPolicyIds: scrapsOnly ? (scrapRows ?? []).map((r) => r.policy_id as string) : null,
-    birthYear: profile?.birth_year ?? null,
-    regionSido: profile?.region_sido ?? null,
-    regionSigungu: profile?.region_sigungu ?? null,
-    categories: parseCategories(one(sp.cat), profile?.interests),
-    q: one(sp.q),
+    // Scraps and "show all" drop every condition: the visitor asked for exactly those policies.
+    conditions:
+      scrapsOnly || showAll
+        ? null
+        : {
+            birthYear: profile?.birth_year ?? null,
+            regionSido: profile?.region_sido ?? null,
+            regionSigungu: profile?.region_sigungu ?? null,
+          },
+    // Default categories are for browsing. Under a search they would hide matches without a word.
+    categories:
+      chosen ??
+      (scrapsOnly || q !== null
+        ? null
+        : (parseCategories(row?.interests.join(",") ?? null) ?? DEFAULT_CATEGORIES)),
+    q,
     page: Math.max(1, Number.parseInt(one(sp.page) ?? "1", 10) || 1),
   };
 
   const signature = profile === null ? null : profileSignature(profile);
 
   const { rows, filteredCount, totalCount, error } = await fetchPolicies(supabase, filters);
+  if (!error && rows.length === 0 && filters.page > 1) redirect(listHref(sp, { page: null }));
+
+  const hidden = q !== null && !scrapsOnly ? totalCount - filteredCount : 0;
   const [verdicts, syncedAt] = await Promise.all([
     fetchVerdicts(signature, rows.map((r) => r.id)),
     lastFullSync(supabase),
@@ -74,16 +95,24 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
     <>
       <header className="bg-bg/85 border-divider sticky top-0 z-10 border-b backdrop-blur-sm">
         <div className="mx-auto flex w-full max-w-page items-center justify-between gap-3 px-4 py-2">
-          <span className="flex items-center gap-2">
+          <span className="flex shrink-0 items-center gap-2">
             <Image src="/logo.svg" alt="" width={28} height={28} priority />
-            <span className="text-section">오늘공고</span>
+            {/* Small phones have no room for both this and the name. */}
+            <span className={`text-section ${row?.nickname ? "max-[379px]:sr-only" : ""}`}>오늘공고</span>
           </span>
-          <Link
-            href={isLoggedIn ? "/profile" : "/login?redirect=/profile"}
-            className={isLoggedIn && profile ? "btn btn-secondary" : "btn btn-primary"}
-          >
-            {!isLoggedIn ? "로그인" : profile ? "내 조건 수정" : "내 조건 입력하기"}
-          </Link>
+          <div className="flex min-w-0 items-center gap-3">
+            {row?.nickname ? (
+              <span className="text-compact flex min-w-0">
+                <strong className="truncate">{row.nickname}</strong>님
+              </span>
+            ) : null}
+            <Link
+              href={isMember ? "/profile" : "/login?redirect=/profile"}
+              className={`btn shrink-0 ${profile ? "btn-secondary" : "btn-primary"}`}
+            >
+              {!isMember ? "로그인" : profile ? "내 조건 수정" : "내 조건 입력하기"}
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -100,8 +129,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
 
         <p className="text-small text-muted mt-4 text-center">
           <span className="tag tag-accent tabular-nums">
-            1차 조건 통과 <strong>{filteredCount.toLocaleString()}</strong>건 / 전체{" "}
-            {totalCount.toLocaleString()}건
+            {scrapsOnly ? "스크랩" : showAll ? "검색 결과" : "1차 조건 통과"}{" "}
+            <strong>{filteredCount.toLocaleString()}</strong>건
+            {scrapsOnly || showAll ? null : ` / 전체 ${totalCount.toLocaleString()}건`}
           </span>
         </p>
 
@@ -117,8 +147,27 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
             q={filters.q}
             scrapsOnly={scrapsOnly}
           />
-          <ConditionDetails conditions={profile ? profileConditions(profile) : null} />
+          <ConditionDetails conditions={profile && profileConditions(profile)} isMember={isMember} />
         </section>
+
+        {hidden > 0 ? (
+          <p className="text-small text-muted mt-5">
+            신청 대상·분야·내 조건에 맞지 않는 공고 {hidden.toLocaleString()}건은 빠져 있습니다.{" "}
+            <Link
+              href={listHref(sp, { all: "1", cat: null, page: null })}
+              className="text-accent-ink underline"
+            >
+              모두 보기
+            </Link>
+          </p>
+        ) : showAll && !scrapsOnly ? (
+          <p className="text-small text-muted mt-5">
+            내 조건과 상관없이 모두 보고 있습니다.{" "}
+            <Link href={listHref(sp, { all: null, page: null })} className="text-accent-ink underline">
+              조건에 맞는 것만 보기
+            </Link>
+          </p>
+        ) : null}
 
         <section className="mt-5">
           {error ? (
@@ -132,23 +181,22 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
               rows={rows}
               initialVerdicts={verdicts}
               signature={signature}
-              hasSession={user !== null}
-              hasProfile={profile !== null}
+              isMember={isMember}
             />
-          ) : scrapsOnly ? (
+          ) : filters.scrapPolicyIds?.length === 0 ? (
             <EmptyState
               title="스크랩한 정책이 없습니다"
               body="정책 상세 화면에서 ☆ 스크랩을 누르면 여기에 모입니다."
             />
-          ) : filters.q ? (
+          ) : q ? (
             <EmptyState
-              title="검색 결과가 없습니다"
+              title={hidden > 0 ? "조건에 맞는 검색 결과가 없습니다" : "검색 결과가 없습니다"}
               body="검색어를 지우거나 다른 말로 바꿔 보세요."
             />
           ) : totalCount === 0 ? (
             <EmptyState
               title="아직 수집된 정책이 없습니다"
-              body="정책은 매시간 자동으로 받아옵니다. 잠시 후 새로고침해 주세요."
+              body="정책은 20분마다 자동으로 받아옵니다. 잠시 후 새로고침해 주세요."
             />
           ) : (
             <EmptyState
@@ -160,16 +208,21 @@ export default async function Home({ searchParams }: { searchParams: Promise<Sea
 
         {lastPage > 1 && rows.length > 0 ? <Pager page={filters.page} lastPage={lastPage} /> : null}
 
-        <SyncFooter at={latestOf(syncedAt)} />
+        <Footer syncedAt={latestOf(syncedAt)} />
       </main>
     </>
   );
 }
 
-function SyncFooter({ at }: { at: string | null }) {
-  if (at === null) return null;
-
-  return <footer className="text-micro text-muted mt-8">마지막 공고 갱신시간 — {at}</footer>;
+function Footer({ syncedAt }: { syncedAt: string | null }) {
+  return (
+    <footer className="text-micro text-muted mt-8 flex flex-wrap gap-x-4 gap-y-1">
+      {syncedAt ? <span>마지막 공고 갱신시간 — {syncedAt}</span> : null}
+      <Link href="/privacy" className="underline">
+        개인정보 처리방침
+      </Link>
+    </footer>
+  );
 }
 
 function latestOf(at: { youth: string | null; gov24: string | null }): string | null {
@@ -189,11 +242,21 @@ function latestOf(at: { youth: string | null; gov24: string | null }): string | 
   return day === new Date().toLocaleDateString("ko-KR", zone) ? hhmm : `${day} ${hhmm}`;
 }
 
-function parseCategories(raw: string | null, interests: string[] | undefined): Category[] {
+// null when nothing valid was chosen.
+function parseCategories(raw: string | null): Category[] | null {
   if (raw === "none") return [];
-  const source = raw ? raw.split(",") : (interests ?? DEFAULT_CATEGORIES);
-  const valid = source.filter((c): c is Category => (CATEGORIES as readonly string[]).includes(c));
-  return valid.length > 0 ? valid : DEFAULT_CATEGORIES;
+  const named = raw?.split(",") ?? [];
+  const valid = CATEGORIES.filter((c) => named.includes(c));
+  return valid.length > 0 ? valid : null;
+}
+
+function listHref(sp: Search, changes: Record<string, string | null>): string {
+  const next = new URLSearchParams();
+  for (const key of ["q", "cat", "scrap", "view", "all", "page"]) {
+    const value = key in changes ? changes[key] : one(sp[key]);
+    if (value) next.set(key, value);
+  }
+  return next.size > 0 ? `/?${next}` : "/";
 }
 
 async function fetchVerdicts(
@@ -216,7 +279,13 @@ async function fetchVerdicts(
   return out;
 }
 
-function ConditionDetails({ conditions }: { conditions: Condition[] | null }) {
+function ConditionDetails({
+  conditions,
+  isMember,
+}: {
+  conditions: Condition[] | null;
+  isMember: boolean;
+}) {
   return (
     <details className="group flex flex-col">
       <summary className="btn btn-ghost order-2 list-none self-end [&::-webkit-details-marker]:hidden">
@@ -231,12 +300,9 @@ function ConditionDetails({ conditions }: { conditions: Condition[] | null }) {
 
         {conditions === null ? (
           <p className="text-compact text-muted mt-2">
-            아직 없습니다. 오른쪽 위 <strong className="text-[var(--ink)]">내 조건 입력하기</strong>
-            로 생년과 사는 곳만 넣어도 목록이 좁혀집니다.
-          </p>
-        ) : conditions.length === 0 ? (
-          <p className="text-compact text-muted mt-2">
-            비어 있습니다. 생년이나 사는 곳을 채우면 그때부터 조건으로 걸러집니다.
+            아직 없습니다. 오른쪽 위{" "}
+            <strong className="text-[var(--ink)]">{isMember ? "내 조건 입력하기" : "로그인"}</strong>
+            {isMember ? "로" : " 후"} 생년과 사는 곳만 넣어도 목록이 좁혀집니다.
           </p>
         ) : (
           <dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-[auto_1fr]">

@@ -1,17 +1,9 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 
-import { openFilter } from "../src/lib/policies/deadline";
+import { onlyClosed, onlyOpen } from "../src/lib/policies/deadline";
 import { fetchPolicies, defaultFilters, PAGE_SIZE } from "../src/lib/policies/query";
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const env = Object.fromEntries(
-  fs.readFileSync(path.join(repoRoot, ".env.local"), "utf8").split("\n")
-    .map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && l.includes("="))
-    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
-);
+import { DEFAULT_CATEGORIES } from "../src/lib/sources/category";
+import { env } from "./env.mjs";
 
 const db = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 
@@ -22,23 +14,23 @@ const check = (ok: boolean, label: string, detail = "") =>
 
 const ME = { birthYear: 1998, regionSido: "11", regionSigungu: "동대문구" };
 
-const base = { ...defaultFilters(), ...ME };
+const browse = { ...defaultFilters(), categories: DEFAULT_CATEGORIES };
+const base = { ...browse, conditions: ME };
 
 const withSigungu = await fetchPolicies(db, base);
 check(withSigungu.error === null, "조회 오류 없음", withSigungu.error ?? "");
 
-const { count: rowCount } = await db
-  .from("policies")
-  .select("id", { count: "exact", head: true })
-  .or(openFilter());
+const { count: rowCount } = await onlyOpen(
+  db.from("policies").select("id", { count: "exact", head: true }),
+);
 check(
   withSigungu.totalCount === rowCount,
   "'전체 M건'은 1차 필터를 걸지 않은 수다 (= 마감되지 않은 전체)",
   `${withSigungu.totalCount} / ${rowCount}`,
 );
 
-const noSigungu = await fetchPolicies(db, { ...base, regionSigungu: null });
-const noProfile = await fetchPolicies(db, defaultFilters());
+const noSigungu = await fetchPolicies(db, { ...base, conditions: { ...ME, regionSigungu: null } });
+const noProfile = await fetchPolicies(db, browse);
 check(
   noProfile.filteredCount > noSigungu.filteredCount &&
     noSigungu.filteredCount > withSigungu.filteredCount &&
@@ -90,6 +82,28 @@ check(
 
 const kw = await fetchPolicies(db, { ...defaultFilters(), q: "청년월세" });
 check(kw.filteredCount > 0, "한글 검색어 '청년월세'", `${kw.filteredCount}건`);
+
+const everyone = await fetchPolicies(db, { ...defaultFilters(), conditions: null, q: "청년" });
+check(
+  everyone.filteredCount === everyone.totalCount && everyone.filteredCount >= search.filteredCount,
+  "조건 없이 찾으면 검색어가 맞는 공고를 모두 센다",
+  `${everyone.filteredCount} / ${everyone.totalCount}`,
+);
+
+const { data: closed } = await onlyClosed(db.from("policies").select("id")).limit(1);
+const scraps = await fetchPolicies(db, {
+  ...defaultFilters(),
+  conditions: null,
+  scrapPolicyIds: (closed ?? []).map((r) => r.id as string),
+});
+check(scraps.rows.length === 1, "마감된 공고도 스크랩 목록에는 남는다", `${scraps.rows.length}건`);
+
+const beyond = await fetchPolicies(db, { ...base, page: 99_999 });
+check(
+  beyond.error === null && beyond.rows.length === 0,
+  "마지막 페이지를 넘겨도 오류가 아니라 빈 페이지다",
+  beyond.error ?? "",
+);
 
 console.log("PASS");
 for (const p of pass) console.log("  ✓ " + p);

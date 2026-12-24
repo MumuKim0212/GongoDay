@@ -37,9 +37,9 @@ export function aiDisabledVerdict(): DecidedVerdict {
 export async function callAndValidate(
   profileText: string,
   policy: PolicySourceFields,
-): Promise<{ decided: DecidedVerdict; usage: Usage; failed: boolean }> {
+): Promise<{ decided: DecidedVerdict; usage: Usage; failed: boolean; billed: boolean }> {
   const sourceText = buildSourceText(policy);
-  const { data: raw, usage } = await callOpenAI(profileText, sourceText);
+  const { data: raw, usage, billed } = await callOpenAI(profileText, sourceText);
 
   if (raw === null) {
     return {
@@ -54,6 +54,7 @@ export async function callAndValidate(
       },
       usage,
       failed: true,
+      billed,
     };
   }
 
@@ -67,5 +68,5 @@ export async function callAndValidate(
     blockers: v.blockers,
     checks: v.checks,
   };
-  return { decided, usage, failed: false };
+  return { decided, usage, failed: false, billed };
 }

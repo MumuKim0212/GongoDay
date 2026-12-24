@@ -1,17 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-const env = Object.fromEntries(
-  fs
-    .readFileSync(path.join(repoRoot, ".env.local"), "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#") && l.includes("="))
-    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
-);
+import { env } from "./env.mjs";
 
 const URL_ = env.NEXT_PUBLIC_SUPABASE_URL;
 const ANON = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -107,7 +94,18 @@ check(
   JSON.stringify(defRow?.situations),
 );
 
-await rest(`profiles?id=eq.${A.uid}`, { key: SERVICE, token: SERVICE, method: "DELETE" });
+for (const table of ["verdicts", "verdict_runs", "ai_quota", "admin_alerts"]) {
+  const r = await rest(`${table}?select=*&limit=1`, { token: A.token });
+  const rows = r.ok ? await r.json() : [];
+  check(rows.length === 0, `세션 A가 ${table}를 읽지 못한다`, `HTTP ${r.status}`);
+}
+
+for (const { uid } of [A, B]) {
+  await fetch(`${URL_}/auth/v1/admin/users/${uid}`, {
+    method: "DELETE",
+    headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` },
+  });
+}
 
 console.log("PASS");
 for (const p of pass) console.log("  ✓ " + p);

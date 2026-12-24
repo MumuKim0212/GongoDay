@@ -1,16 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { SYSTEM_PROMPT, buildSourceText, type PolicySourceFields } from "../src/lib/verdict/prompt";
 import { validateVerdict } from "../src/lib/verdict/validate";
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const env = Object.fromEntries(
-  fs.readFileSync(path.join(repoRoot, ".env.local"), "utf8").split("\n")
-    .map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && l.includes("="))
-    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
-);
+import { env, repoRoot } from "./env.mjs";
 
 const MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash"];
 const PROFILE_TEXT = `- 나이: 28세 (1998년생)

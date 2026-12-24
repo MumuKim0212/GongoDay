@@ -2,28 +2,30 @@ import { redirect } from "next/navigation";
 
 import { signOut } from "@/app/profile/actions";
 import { BackToList } from "@/components/BackToList";
+import { DeleteAccount } from "@/components/DeleteAccount";
 import { ProfileForm, type ProfileValues } from "@/components/ProfileForm";
 import { TelegramLinkSection } from "@/components/TelegramLinkSection";
 import { createClient } from "@/lib/supabase/server";
+import { sessionUser } from "@/lib/supabase/session";
 
 export const dynamic = "force-dynamic";
 
 const PROFILE_COLUMNS =
-  "birth_year, gender, region_sido, region_sigungu, income_bracket, situations, household, business_status, interests, telegram_chat_id, telegram_notify_min_score";
+  "nickname, birth_year, gender, region_sido, region_sigungu, income_bracket, situations, household, business_status, interests, sensitive_agreed_at, telegram_chat_id, telegram_notify_min_score";
 
 export default async function ProfilePage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await sessionUser(supabase);
 
-  if (user === null || user.is_anonymous) {
+  if (user === null || user.isAnonymous) {
     redirect("/login?redirect=/profile");
   }
 
-  const { data: profile, error } = user
-    ? await supabase.from("profiles").select(PROFILE_COLUMNS).eq("id", user.id).maybeSingle()
-    : { data: null, error: null };
+  const { data: profile, error } = await supabase
+    .from("profiles")
+    .select(PROFILE_COLUMNS)
+    .eq("id", user.id)
+    .maybeSingle();
 
   return (
     <main className="max-w-read mx-auto w-full px-4 py-8">
@@ -40,21 +42,14 @@ export default async function ProfilePage() {
           </p>
         </div>
 
-        {user && !user.is_anonymous ? (
-          <form action={signOut}>
-            <button type="submit" className="btn btn-ghost">
-              로그아웃
-            </button>
-          </form>
-        ) : null}
+        <form action={signOut}>
+          <button type="submit" className="btn btn-ghost">
+            로그아웃
+          </button>
+        </form>
       </header>
 
-      {!user ? (
-        <Notice
-          title="지금은 조건을 저장할 수 없습니다"
-          body="세션을 만들지 못했습니다. 새로고침한 뒤 다시 시도해 주세요. 목록은 조건 없이도 볼 수 있습니다."
-        />
-      ) : error ? (
+      {error ? (
         <Notice
           title="저장된 조건을 불러오지 못했습니다"
           body="지금 저장하면 기존 값이 덮어써질 수 있어 폼을 열지 않았습니다. 잠시 후 새로고침해 주세요."
@@ -63,12 +58,13 @@ export default async function ProfilePage() {
         <>
           <ProfileForm initial={(profile as ProfileValues | null) ?? null} />
           <TelegramLinkSection
-            isAnonymous={!user || Boolean(user.is_anonymous)}
             telegramChatId={(profile as TelegramFields | null)?.telegram_chat_id ?? null}
             notifyMinScore={(profile as TelegramFields | null)?.telegram_notify_min_score ?? null}
           />
         </>
       )}
+
+      <DeleteAccount email={user.email} />
     </main>
   );
 }

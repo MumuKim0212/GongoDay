@@ -8,7 +8,7 @@ import {
 } from "../src/lib/verdict/prompt";
 import { profileSignature } from "../src/lib/verdict/signature";
 import { validateVerdict } from "../src/lib/verdict/validate";
-import { scoreOf } from "../src/lib/verdict/score";
+import { scoreLabel, scoreOf } from "../src/lib/verdict/score";
 
 const pass: string[] = [];
 const fail: string[] = [];
@@ -323,6 +323,18 @@ check(scoreOf(two) === 3, "애매 + 확인 2개 → 3점", String(scoreOf(two)))
 
 const none = withChecks("unclear", []);
 check(scoreOf(none) === 2, "애매 + 확인 0개 → 2점 (조건 미기재)", String(scoreOf(none)));
+
+const labels = [
+  scoreLabel({ ...none, decided_by: "ai" }),
+  scoreLabel({ ...none, decided_by: "code" }),
+  scoreLabel({ ...withChecks("eligible", [], "원문에 없는 문장"), decided_by: "ai" }),
+  scoreLabel({ ...two, decided_by: "ai" }),
+];
+check(
+  labels.join() === "조건 미기재,판정 보류,판정 보류,확인 2개",
+  "판정하지 못한 공고를 조건 미기재라고 하지 않는다",
+  labels.join(" / "),
+);
 
 check(/\|r=[0-9a-z]+$/.test(profileSignature(prof({}))), "서명 끝에 판정 규칙 지문이 붙는다", profileSignature(prof({})).split("|").at(-1)!);
 

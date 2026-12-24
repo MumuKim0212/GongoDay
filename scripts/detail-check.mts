@@ -1,22 +1,11 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { chromium, type Page } from "playwright";
 
 import { locateQuote, normalize } from "../src/lib/verdict/normalize";
 import { buildSourceText, sourceSections, type PolicySourceFields } from "../src/lib/verdict/prompt";
+import { env } from "./env.mjs";
+import { removeMembers, signInAsNewMember } from "./member.mjs";
 
 const base = process.env.BASE_URL ?? "http://localhost:3000";
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const env = Object.fromEntries(
-  fs
-    .readFileSync(path.join(repoRoot, ".env.local"), "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#") && l.includes("="))
-    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
-);
 
 const pass: string[] = [];
 const fail: string[] = [];
@@ -99,12 +88,18 @@ check(
 );
 
 const browser = await chromium.launch();
-const stateFile = path.join(repoRoot, "node_modules/.cache/gongoday/verdict.json");
-const context = await browser.newContext({
-  viewport: { width: 1000, height: 1400 },
-  storageState: fs.existsSync(stateFile) ? stateFile : undefined,
-});
+const context = await browser.newContext({ viewport: { width: 1000, height: 1400 } });
 const page: Page = await context.newPage();
+
+// The same conditions as verdict-api-check, so this reads the verdicts that it left in the cache.
+await signInAsNewMember(page, base);
+await page.getByLabel("생년").selectOption("1998");
+await page.getByLabel("시도").selectOption("11");
+await page.getByLabel("시군구").selectOption("동대문구");
+await page.locator("label", { hasText: "근로자/직장인" }).click();
+await page.locator("label", { hasText: /^1인가구$/ }).click();
+await page.getByRole("button", { name: /^저장$/ }).click();
+await page.waitForURL(`${base}/`, { timeout: 20_000 });
 
 await page.goto(`${base}/?view=list`, { waitUntil: "networkidle" });
 await page.waitForTimeout(700);
@@ -240,8 +235,8 @@ const freshPage = await fresh.newPage();
 const anonRes = await freshPage.goto(`${base}/policies/${policyIds[0]}`, { waitUntil: "networkidle" });
 check(anonRes?.status() === 200, "판정 이력이 없는 방문자도 상세를 볼 수 있다", String(anonRes?.status()));
 check(
-  (await freshPage.getByText("아직 판정하지 않은 정책입니다").count()) === 1,
-  "판정이 없으면 그렇다고 말하고 원문은 그대로 보여준다",
+  (await freshPage.getByText("내 조건을 입력하면 신청할 수 있는지 판정합니다").count()) === 1,
+  "조건이 없는 방문자에게 판정받는 방법을 알려준다",
 );
 check(
   (await freshPage.locator("#evidence").innerText()).length > 50,
@@ -249,6 +244,7 @@ check(
 );
 
 await browser.close();
+await removeMembers();
 
 function innerNewline(text: string, pad = 20): number {
   for (let i = 1; i < text.length - 1; i++) {

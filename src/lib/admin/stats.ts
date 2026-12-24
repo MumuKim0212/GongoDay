@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { CATEGORIES, CATEGORY_LABELS } from "@/lib/sources/category";
 import { lastFullSync } from "@/lib/sync/last-full";
-import { scoreLabel, scoreOf, type Score } from "@/lib/verdict/score";
+import { SCORE_LABELS, scoreOf, type Score } from "@/lib/verdict/score";
 import { CAPITAL_AREA_SIDOS, SIDO_NAMES } from "@/lib/sources/region";
 
 export type Num = number | null;
@@ -355,7 +355,7 @@ async function scoreCounts(db: SupabaseClient): Promise<{ scores: Slice[]; sampl
 
   return {
     scores: ([5, 4, 3, 2, 1] as Score[]).map((s) => ({
-      label: `${s}점 ${scoreLabel(s, 2)}`,
+      label: `${s}점 ${SCORE_LABELS[s]}`,
       count: counted.get(s) ?? 0,
     })),
     sample: rows.length,

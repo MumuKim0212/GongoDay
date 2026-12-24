@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 
+import { alertAdmin } from "@/lib/alert";
 import { errorMessage, log } from "@/lib/log";
 import { runNotifyBatch, type NotifyPolicy, type NotifyStats, type Recipient, type VerdictRow } from "@/lib/notify/batch";
-import { openFilter, todayInSeoul } from "@/lib/policies/deadline";
+import { onlyClosed, onlyOpen } from "@/lib/policies/deadline";
 import { normalizeProfile } from "@/lib/profile/normalize";
-import { reserveAiCalls } from "@/lib/quota";
+import { alertAiDown, refundAiCalls, reserveAiCalls } from "@/lib/quota";
 import { isAiEnabled } from "@/lib/settings";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { callAndValidate } from "@/lib/verdict/decide";
@@ -72,26 +73,25 @@ export async function POST(req: Request) {
     outputTokens: 0,
   };
 
-  const { error: expireError } = await db
-    .from("policies")
-    .update({ notify_checked_at: new Date().toISOString() })
-    .is("notify_checked_at", null)
-    .lt("apply_end", todayInSeoul());
+  const fail = async (event: string, message: string, shown: string) => {
+    log.error(event, { message });
+    await finishRun(db, runId, { ...toRunFields(stats), error: message });
+    await alertAdmin(db, "notify", `[오늘공고] 알림 배치 실패: ${shown}`);
+    return NextResponse.json({ error: shown }, { status: 500 });
+  };
+
+  const { error: expireError } = await onlyClosed(
+    db.from("policies").update({ notify_checked_at: new Date().toISOString() }).is("notify_checked_at", null),
+  );
   if (expireError) log.error("notify.expire_failed", { message: expireError.message });
 
-  const { data: policyRows, error: policyError } = await db
-    .from("policies")
-    .select(POLICY_COLUMNS)
-    .is("notify_checked_at", null)
-    .or(openFilter())
+  const { data: policyRows, error: policyError } = await onlyOpen(
+    db.from("policies").select(POLICY_COLUMNS).is("notify_checked_at", null),
+  )
     .order("created_at", { ascending: true })
     .limit(MAX_POLICIES + 1);
 
-  if (policyError) {
-    log.error("notify.policies_failed", { message: policyError.message });
-    await finishRun(db, runId, { ...toRunFields(stats), error: policyError.message });
-    return NextResponse.json({ error: "정책을 읽지 못했습니다." }, { status: 500 });
-  }
+  if (policyError) return fail("notify.policies_failed", policyError.message, "정책을 읽지 못했습니다.");
 
   const fetched = (policyRows ?? []) as unknown as NotifyPolicy[];
   const lastPage = fetched.length <= MAX_POLICIES;
@@ -108,11 +108,7 @@ export async function POST(req: Request) {
     .select(`${SIGNATURE_COLUMNS}, id, telegram_chat_id, telegram_notify_min_score`)
     .not("telegram_chat_id", "is", null)
     .not("telegram_notify_min_score", "is", null);
-  if (recipientError) {
-    log.error("notify.recipients_failed", { message: recipientError.message });
-    await finishRun(db, runId, { ...toRunFields(stats), error: recipientError.message });
-    return NextResponse.json({ error: "수신자를 읽지 못했습니다." }, { status: 500 });
-  }
+  if (recipientError) return fail("notify.recipients_failed", recipientError.message, "수신자를 읽지 못했습니다.");
   const recipients: Recipient[] = ((recipientRows ?? []) as unknown as Recipient[]).map((r) => ({
     ...normalizeProfile(r),
     id: r.id,
@@ -127,12 +123,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ ...stats, done: lastPage });
   }
 
-  const aiEnabled = await isAiEnabled();
+  // While AI is off the policies wait. Marked as checked now, they would never be judged for these recipients.
+  if (!(await isAiEnabled())) {
+    await finishRun(db, runId, toRunFields(stats));
+    return NextResponse.json({ ...stats, done: true });
+  }
 
   try {
     await runNotifyBatch(policies, recipients, stats, {
       elapsedMs: () => Date.now() - startedAt,
-      aiEnabled,
       loadCache: async (policyIds, signatures) => {
         const { data, error } = await db
           .from("verdicts")
@@ -154,6 +153,7 @@ export async function POST(req: Request) {
         return data ?? [];
       },
       reserve: async (want) => (await reserveAiCalls(db, null, want)) ?? 0,
+      refund: (count) => refundAiCalls(db, null, count),
       judge: (profileText, policy) => callAndValidate(profileText, policy),
       saveVerdicts: async (rows) => {
         const { error } = await db.from("verdicts").upsert(rows, { onConflict: "policy_id,profile_signature" });
@@ -161,8 +161,9 @@ export async function POST(req: Request) {
       },
       send: async (recipient, policy, verdict, score) => {
         const result = await sendMessage(recipient.telegram_chat_id, formatMessage(policy, verdict, score, origin));
-        if (!result.ok) log.warn("notify.send_failed", { profileId: recipient.id, reason: result.reason });
-        return result.ok;
+        if (result.ok) return "sent";
+        log.warn("notify.send_failed", { profileId: recipient.id, reason: result.reason, retry: result.retry });
+        return result.retry ? "retry" : "rejected";
       },
       recordSent: async (policyId, profileId) => {
         const { error } = await db
@@ -176,13 +177,11 @@ export async function POST(req: Request) {
       markChecked: (ids) => markChecked(db, ids),
     });
   } catch (e) {
-    const message = errorMessage(e);
-    log.error("notify.failed", { message });
-    await finishRun(db, runId, { ...toRunFields(stats), error: message });
-    return NextResponse.json({ error: "알림 배치가 중단됐습니다." }, { status: 500 });
+    return fail("notify.failed", errorMessage(e), "알림 배치가 중단됐습니다.");
   }
 
   await finishRun(db, runId, toRunFields(stats));
+  await alertAiDown(db, stats.aiCalled, stats.aiFailed);
 
   const done = lastPage && stats.checked === policies.length;
   const durationMs = Date.now() - startedAt;

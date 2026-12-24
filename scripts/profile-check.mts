@@ -1,16 +1,9 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-import { chromium, type BrowserContext, type Page } from "playwright";
+import { chromium, type Page } from "playwright";
 
 import { HOUSEHOLDS, SIGUNGU_OPTIONS, SITUATIONS } from "../src/lib/profile/schema";
+import { removeMembers, signInAsNewMember } from "./member.mjs";
 
 const base = process.env.BASE_URL ?? "http://localhost:3000";
-const stateDir = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../node_modules/.cache/gongoday",
-);
 
 const pass: string[] = [];
 const fail: string[] = [];
@@ -34,17 +27,8 @@ check(
 );
 
 const browser = await chromium.launch();
-fs.mkdirSync(stateDir, { recursive: true });
-
-async function session(name: string): Promise<[Page, () => Promise<void>]> {
-  const file = path.join(stateDir, `${name}.json`);
-  const context: BrowserContext = await browser.newContext({
-    viewport: { width: 1000, height: 1400 },
-    storageState: fs.existsSync(file) ? file : undefined,
-  });
-  const page = await context.newPage();
-  return [page, async () => void (await context.storageState({ path: file }))];
-}
+const newPage = async () =>
+  (await browser.newContext({ viewport: { width: 1000, height: 1400 } })).newPage();
 
 async function save(page: Page) {
   await page.getByRole("button", { name: /^저장$/ }).click();
@@ -73,9 +57,14 @@ async function passedCount(page: Page): Promise<number> {
   return Number((/통과\s*([\d,]+)/.exec(text)?.[1] ?? "0").replace(/,/g, ""));
 }
 
-const [a, keepA] = await session("a");
-await a.goto(`${base}/profile`, { waitUntil: "networkidle" });
+const anon = await newPage();
+await anon.goto(`${base}/profile`, { waitUntil: "networkidle" });
+check(new URL(anon.url()).pathname === "/login", "로그인하지 않으면 로그인 화면으로 보낸다", anon.url());
 
+const a = await newPage();
+await signInAsNewMember(a, base);
+
+await a.getByLabel("이름(닉네임)").fill("검증회원");
 await a.getByLabel("생년").selectOption("1998");
 await a.getByLabel("시도").selectOption("11");
 await a.getByLabel("시군구").selectOption("동대문구");
@@ -87,6 +76,7 @@ await chip(a, "사업자 상황", "예비창업자");
 await save(a);
 
 await reopen(a);
+check((await a.getByLabel("이름(닉네임)").inputValue()) === "검증회원", "새로고침 후 닉네임 유지");
 check((await a.getByLabel("생년").inputValue()) === "1998", "새로고침 후 생년 유지");
 check((await a.getByLabel("시도").inputValue()) === "11", "새로고침 후 시도 유지");
 check((await a.getByLabel("시군구").inputValue()) === "동대문구", "새로고침 후 시군구 유지");
@@ -105,10 +95,8 @@ check(
   "새로고침 후 사업자상황 유지",
 );
 
-const [anon, keepAnon] = await session("anon");
 await anon.goto(base, { waitUntil: "networkidle" });
 const before = await passedCount(anon);
-await keepAnon();
 
 await a.goto(base, { waitUntil: "networkidle" });
 const after = await passedCount(a);
@@ -118,10 +106,10 @@ check(
   `조건 없음 ${before}건 → 조건 있음 ${after}건`,
 );
 check(await a.getByRole("link", { name: "내 조건 수정" }).isVisible(), "프로필이 있으면 수정 링크");
-await keepA();
+check(await a.locator("header").getByText("검증회원님", { exact: true }).isVisible(), "목록 오른쪽 위에 닉네임이 보인다");
 
-const [b, keepB] = await session("b");
-await b.goto(`${base}/profile`, { waitUntil: "networkidle" });
+const b = await newPage();
+await signInAsNewMember(b, base);
 
 check((await b.getByLabel("시도").inputValue()) === "", "다른 세션에는 A의 시도가 안 보인다");
 check((await b.getByLabel("시군구").inputValue()) === "", "다른 세션에는 A의 시군구가 안 보인다");
@@ -133,6 +121,7 @@ check(await b.getByRole("link", { name: "내 조건 입력하기" }).isHidden(),
 
 await b.getByLabel("생년").selectOption("");
 await save(b);
+check(!(await b.locator("header").innerText()).includes("님"), "닉네임이 없으면 이름 자리를 비운다");
 await reopen(b);
 check((await b.getByLabel("생년").inputValue()) === "", "채운 값을 다시 비울 수 있다");
 
@@ -155,9 +144,31 @@ check(
   "시도 없이 온 시군구는 버린다",
   await b.getByLabel("시군구").inputValue(),
 );
-await keepB();
+
+const consent = b.locator('input[name="sensitive_agreed"]');
+check((await consent.count()) === 0, "민감 항목이 없으면 따로 동의를 받지 않는다");
+await chip(b, "개인 상황", "장애인");
+await b.getByRole("button", { name: /^저장$/ }).click();
+check(
+  (await consent.evaluate((el: HTMLInputElement) => el.validity.valueMissing)) && b.url() === `${base}/profile`,
+  "민감 항목은 동의하지 않으면 저장되지 않는다",
+);
+await consent.check();
+await save(b);
+await reopen(b);
+check(
+  (await group(b, "개인 상황").getByRole("checkbox", { name: "장애인" }).isChecked()) && (await consent.isChecked()),
+  "동의하면 민감 항목이 저장된다",
+);
+
+await b.getByText("계정 삭제", { exact: true }).click();
+await b.getByRole("button", { name: "모두 지우고 탈퇴하기" }).click();
+await b.waitForURL(`${base}/`, { timeout: 20_000 });
+await reopen(b);
+check(new URL(b.url()).pathname === "/login", "계정을 삭제하면 로그아웃된다", b.url());
 
 await browser.close();
+await removeMembers();
 
 console.log(`\n통과 ${pass.length} / 실패 ${fail.length}\n`);
 for (const p of pass) console.log(`  ✅ ${p}`);

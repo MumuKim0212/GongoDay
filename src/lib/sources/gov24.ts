@@ -1,7 +1,15 @@
 import { applyEndDate } from "../policies/deadline";
 import { toCategories } from "./category";
 import { gov24Region } from "./region";
-import { age, emptyCodes, text, timestamp, type EligibilityCodes, type PolicyInsert } from "./types";
+import {
+  FETCH_TIMEOUT_MS,
+  age,
+  emptyCodes,
+  text,
+  timestamp,
+  type EligibilityCodes,
+  type PolicyInsert,
+} from "./types";
 
 const BASE = "https://api.odcloud.kr/api/gov24/v3";
 
@@ -34,10 +42,13 @@ async function get(path: string, page: number, perPage: number, cond: Cond = {})
   const res = await fetch(`${BASE}/${path}?${params}`, {
     headers: { Authorization: key },
     cache: "no-store",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`정부24 ${path} HTTP ${res.status} (page ${page})`);
 
-  return (await res.json()) as { totalCount?: number; matchCount?: number; data?: Raw[] };
+  const body = (await res.json()) as { totalCount?: number; matchCount?: number; data?: Raw[] };
+  if (!Array.isArray(body.data)) throw new Error(`정부24 ${path} 응답에 data가 없습니다 (page ${page})`);
+  return { ...body, data: body.data };
 }
 
 export async function fetchPage(page: number, size: number) {
@@ -47,12 +58,12 @@ export async function fetchPage(page: number, size: number) {
   ]);
 
   const byId = new Map<string, Raw>();
-  for (const c of conds.data ?? []) {
+  for (const c of conds.data) {
     const id = text(c["서비스ID"]);
     if (id) byId.set(id, c);
   }
 
-  const items = (list.data ?? []).map((svc) => {
+  const items = list.data.map((svc) => {
     const id = text(svc["서비스ID"]);
     return { svc, cond: (id && byId.get(id)) || null };
   });
@@ -72,7 +83,7 @@ export async function fetchChangedList(
   const res = await get("serviceList", 1, maxItems, { [`${field}::GTE`]: since });
   const matchCount = res.matchCount ?? res.totalCount ?? 0;
   if (matchCount > maxItems) return { items: null, matchCount };
-  return { items: res.data ?? [], matchCount };
+  return { items: res.data, matchCount };
 }
 
 export async function fetchAllConditions(): Promise<Map<string, Raw>> {
@@ -80,12 +91,14 @@ export async function fetchAllConditions(): Promise<Map<string, Raw>> {
   const out = new Map<string, Raw>();
   for (let page = 1; ; page++) {
     const res = await get("supportConditions", page, PER_PAGE);
-    for (const c of res.data ?? []) {
+    for (const c of res.data) {
       const id = text(c["서비스ID"]);
       if (id) out.set(id, c);
     }
-    if ((res.data?.length ?? 0) < PER_PAGE) break;
+    if (res.data.length < PER_PAGE) break;
   }
+  // Without this, every new policy would be stored as if it had no conditions.
+  if (out.size === 0) throw new Error("정부24 supportConditions 응답이 비어 있습니다");
   return out;
 }
 
@@ -143,6 +156,7 @@ export function toPolicy(raw: unknown): PolicyInsert {
     keywords: null,
     apply_period: text(s["신청기한"]),
     apply_end: applyEndDate(text(s["신청기한"])),
+    closed_reason: null,
     biz_period_etc: null,
     source_url: text(s["상세조회URL"]) ?? text(s["온라인신청사이트URL"]),
 

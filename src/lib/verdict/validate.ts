@@ -28,8 +28,8 @@ const REASON_MAX = 200;
 
 const CHECKS_MAX = 4;
 
-const UNREADABLE = "판정 결과를 읽지 못했습니다.";
-const QUOTE_NOT_FOUND = "근거를 원문에서 찾지 못했습니다.";
+export const UNREADABLE = "판정 결과를 읽지 못했습니다.";
+export const QUOTE_NOT_FOUND = "근거를 원문에서 찾지 못했습니다.";
 
 export function validateVerdict(raw: unknown, sourceText: string): ValidatedVerdict {
   if (typeof raw !== "object" || raw === null) return unclear(UNREADABLE);

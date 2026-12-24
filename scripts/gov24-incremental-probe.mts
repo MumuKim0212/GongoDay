@@ -1,19 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const env = Object.fromEntries(
-  fs
-    .readFileSync(path.join(repoRoot, ".env.local"), "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#") && l.includes("="))
-    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
-);
+import { env } from "./env.mjs";
 
 const KEY = env.GOV24_API_KEY;
-if (!KEY) throw new Error(".env.local에 GOV24_API_KEY가 없습니다.");
+if (!KEY) throw new Error("환경 변수 GOV24_API_KEY가 없습니다.");
 
 const BASE = "https://api.odcloud.kr/api/gov24/v3";
 type Raw = Record<string, unknown>;

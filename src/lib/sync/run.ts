@@ -1,9 +1,11 @@
+import { alertAdmin } from "@/lib/alert";
 import { errorMessage, log } from "@/lib/log";
 import { createAdminClient } from "@/lib/supabase/admin";
 import * as gov24 from "@/lib/sources/gov24";
 import * as youth from "@/lib/sources/youth";
 import type { PolicyInsert } from "@/lib/sources/types";
 
+import { markDelisted } from "./delisted";
 import { syncGov24Changes, type IncrementalResult } from "./incremental";
 
 const PAGE_SIZE = 100;
@@ -11,6 +13,8 @@ const PAGE_SIZE = 100;
 const PAGES_PER_CALL = 50;
 
 const PAGE_BUDGET_MS = 40_000;
+
+const FAILURES_BEFORE_ALERT = 3;
 
 const SOURCES = { youth, gov24 };
 export type SourceName = keyof typeof SOURCES;
@@ -51,6 +55,7 @@ export function syncRejected(source: string, error: string): SyncResult {
 
 async function withRetry<T>(
   ctx: { source: string; page: number },
+  hasTime: () => boolean,
   fn: () => Promise<T>,
   tries = 4,
 ): Promise<T> {
@@ -61,24 +66,35 @@ async function withRetry<T>(
     } catch (e) {
       last = e;
       log.warn("sync.retry", { ...ctx, attempt: i + 1, tries, message: errorMessage(e) });
+      if (!hasTime()) break;
       if (i < tries - 1) await new Promise((r) => setTimeout(r, 400 * 2 ** i));
     }
   }
   throw last;
 }
 
+type Page = { items: unknown[]; totalCount: number; joinMisses?: number };
+
+// An outage can answer 200 with nothing in it. Taken at face value, that would end the pass as complete.
+export function assertNotEmpty({ items, totalCount }: Page, page: number): void {
+  if (totalCount === 0 || (items.length === 0 && page <= Math.ceil(totalCount / PAGE_SIZE))) {
+    throw new Error(`빈 응답 (page ${page}, 전체 ${totalCount}건)`);
+  }
+}
+
 export async function runSync(source: SourceName, trigger: SyncTrigger): Promise<SyncResult> {
   const mod = SOURCES[source];
   const db = createAdminClient();
   const startedAt = Date.now();
+  const hasTime = () => Date.now() - startedAt <= PAGE_BUDGET_MS;
 
-  const { data: prev } = await db
+  const { data: recent } = await db
     .from("sync_runs")
-    .select("last_page, finished_at")
+    .select("last_page, finished_at, error")
     .eq("source", source)
     .order("started_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(FAILURES_BEFORE_ALERT - 1);
+  const prev = recent?.[0];
 
   const { data: run, error: runError } = await db
     .from("sync_runs")
@@ -111,12 +127,13 @@ export async function runSync(source: SourceName, trigger: SyncTrigger): Promise
 
   try {
     for (let n = 0; n < PAGES_PER_CALL; n++) {
-      if (n > 0 && Date.now() - startedAt > PAGE_BUDGET_MS) break;
+      if (n > 0 && !hasTime()) break;
 
-      const res: { items: unknown[]; totalCount: number; joinMisses?: number } = await withRetry(
-        { source, page },
-        () => mod.fetchPage(page, PAGE_SIZE),
-      );
+      const res = await withRetry({ source, page }, hasTime, async () => {
+        const fetchedPage: Page = await mod.fetchPage(page, PAGE_SIZE);
+        assertNotEmpty(fetchedPage, page);
+        return fetchedPage;
+      });
       totalPages = Math.ceil(res.totalCount / PAGE_SIZE);
       joinMisses += res.joinMisses ?? 0;
       fetched += res.items.length;
@@ -132,12 +149,14 @@ export async function runSync(source: SourceName, trigger: SyncTrigger): Promise
           .filter((it) => it.cond === null)
           .map((it) => String(it.svc?.["서비스ID"] ?? ""));
         if (unjoined.length > 0) {
+          // Keep the stored conditions, but record that the policy is still listed (delisted.ts).
           const { data: known, error: knownError } = await db
             .from("policies")
-            .select("external_id")
+            .update({ fetched_at: fetchedAt, closed_reason: null })
             .eq("source", source)
-            .in("external_id", unjoined);
-          if (knownError) throw new Error(`기존 정책 조회 실패: ${knownError.message}`);
+            .in("external_id", unjoined)
+            .select("external_id");
+          if (knownError) throw new Error(`기존 정책 갱신 실패: ${knownError.message}`);
           const keep = new Set((known ?? []).map((r) => r.external_id as string));
           rows = rows.filter((p) => !keep.has(p.external_id));
         }
@@ -156,18 +175,27 @@ export async function runSync(source: SourceName, trigger: SyncTrigger): Promise
 
       log.info("sync.page", { source, trigger, page, totalPages, fetched: res.items.length, upserted: saved });
 
-      if (res.items.length < PAGE_SIZE || page >= totalPages) {
+      if (page >= totalPages) {
         done = true;
         break;
       }
       page++;
+    }
+
+    // Youth policies stay on their site after leaving its list, so only gov24 can be read this way.
+    if (done && source === "gov24") {
+      await markDelisted(db, source, totalPages * PAGE_SIZE).catch((e) =>
+        log.error("sync.delist_failed", { source, message: errorMessage(e) }),
+      );
     }
   } catch (e) {
     error = errorMessage(e);
     log.error("sync.failed", { source, trigger, page, fetched, upserted, message: error });
   }
 
-  const lastPage = done ? 0 : lastCompleted;
+  // A run that failed on its very first page starts over, so one broken page cannot stop collection for good.
+  const stuck = error !== null && lastCompleted === (prev?.last_page ?? 0);
+  const lastPage = done || stuck ? 0 : lastCompleted;
 
   if (run) {
     await db
@@ -180,6 +208,11 @@ export async function runSync(source: SourceName, trigger: SyncTrigger): Promise
         error,
       })
       .eq("id", run.id);
+  }
+
+  const failures = [error, ...(recent ?? []).map((r) => (r.finished_at === null ? "timeout" : r.error))];
+  if (failures.length === FAILURES_BEFORE_ALERT && failures.every(Boolean)) {
+    await alertAdmin(db, `sync:${source}`, `[오늘공고] ${source} 수집이 ${failures.length}번 연속 실패했습니다.`);
   }
 
   log.info("sync.done", {

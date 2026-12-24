@@ -58,6 +58,10 @@ drop index if exists policies_created_at_idx;
 
 alter table policies add column if not exists apply_end date;
 
+-- null while open. 'ended': the source says it is closed. 'delisted': the source no longer lists it.
+alter table policies add column if not exists closed_reason text
+  check (closed_reason in ('ended', 'delisted'));
+
 create table if not exists profiles (
   id              uuid primary key references auth.users (id) on delete cascade,
   birth_year      int,
@@ -74,6 +78,9 @@ create table if not exists profiles (
 
 alter table profiles add column if not exists nickname text;
 
+alter table profiles add column if not exists privacy_agreed_at timestamptz;
+alter table profiles add column if not exists sensitive_agreed_at timestamptz;
+
 alter table profiles add column if not exists telegram_chat_id text;
 alter table profiles add column if not exists telegram_notify_min_score int;
 
@@ -89,7 +96,6 @@ create unique index if not exists profiles_telegram_chat_id_idx
 create table if not exists verdicts (
   id                uuid primary key default gen_random_uuid(),
   policy_id         uuid not null references policies (id) on delete cascade,
-  requested_by      uuid references auth.users (id) on delete set null,
   profile_signature text not null,
   verdict           text not null,
   decided_by        text not null,
@@ -105,6 +111,38 @@ create table if not exists verdicts (
 
 create index if not exists verdicts_signature_policy_idx
   on verdicts (profile_signature, policy_id);
+
+-- Verdicts are shared by everyone with the same conditions, so they must not say who asked first.
+alter table verdicts drop column if exists requested_by;
+
+-- A verdict answers for the policy as it was read, so an edit to anything it read drops it.
+-- The columns are the ones used by sourceSections() in prompt.ts and by checkGate() in gate.ts.
+create or replace function drop_stale_verdicts()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  delete from verdicts where policy_id = new.id;
+  return null;
+end;
+$$;
+
+create or replace trigger policies_drop_stale_verdicts
+  after update on policies
+  for each row
+  when (
+    (old.title, old.summary, old.org_name, old.eligibility_text, old.criteria_text, old.support_text,
+     old.income_text, old.etc_text, old.apply_period, old.biz_period_etc,
+     old.age_min, old.age_max, old.is_nationwide, old.region_sidos, old.region_sigungu,
+     old.audiences, old.eligibility_codes)
+    is distinct from
+    (new.title, new.summary, new.org_name, new.eligibility_text, new.criteria_text, new.support_text,
+     new.income_text, new.etc_text, new.apply_period, new.biz_period_etc,
+     new.age_min, new.age_max, new.is_nationwide, new.region_sidos, new.region_sigungu,
+     new.audiences, new.eligibility_codes)
+  )
+  execute function drop_stale_verdicts();
 
 create table if not exists scraps (
   user_id    uuid not null references auth.users (id) on delete cascade,
@@ -202,6 +240,12 @@ create table if not exists ai_quota (
   primary key (key, day)
 );
 
+create table if not exists admin_alerts (
+  key text not null,
+  day date not null,
+  primary key (key, day)
+);
+
 create table if not exists app_settings (
   id            boolean primary key default true check (id),
   require_login boolean not null default false,
@@ -225,6 +269,14 @@ alter table telegram_link_tokens enable row level security;
 alter table telegram_notified    enable row level security;
 alter table notify_runs          enable row level security;
 alter table ai_quota             enable row level security;
+alter table admin_alerts         enable row level security;
+
+-- New Supabase projects grant nothing on new tables, so say it here. The policies below decide which rows.
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables in schema public to service_role;
+grant select on policies, sync_runs to anon, authenticated;
+grant select on profiles to authenticated;
+grant select, insert, update, delete on scraps to authenticated;
 
 drop policy if exists policies_read_all on policies;
 create policy policies_read_all on policies
@@ -383,3 +435,46 @@ $$;
 
 revoke execute on function reserve_ai_calls(text, int, int, int) from public, anon, authenticated;
 grant execute on function reserve_ai_calls(text, int, int, int) to service_role;
+
+-- Two statements in the order reserve_ai_calls() locks the rows, so the two cannot deadlock.
+create or replace function refund_ai_calls(p_user text, p_count int)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update ai_quota set used = greatest(0, used - p_count)
+  where key = 'global' and day = (now() at time zone 'Asia/Seoul')::date;
+  update ai_quota set used = greatest(0, used - p_count)
+  where key = p_user and day = (now() at time zone 'Asia/Seoul')::date;
+$$;
+
+revoke execute on function refund_ai_calls(text, int) from public, anon, authenticated;
+grant execute on function refund_ai_calls(text, int) to service_role;
+
+-- An anonymous user only exists to hold scraps: without any, an idle one has nothing to keep.
+create or replace function delete_idle_anonymous_users(p_before timestamptz)
+returns int
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  removed int;
+begin
+  delete from auth.users u
+  where u.is_anonymous
+    and u.created_at < p_before
+    and not exists (select 1 from public.scraps s where s.user_id = u.id)
+    and not exists (
+      select 1 from auth.sessions s
+      where s.user_id = u.id
+        and greatest(s.created_at, s.updated_at, s.refreshed_at at time zone 'UTC') >= p_before
+    );
+  get diagnostics removed = row_count;
+  return removed;
+end;
+$$;
+
+revoke execute on function delete_idle_anonymous_users(timestamptz) from public, anon, authenticated;
+grant execute on function delete_idle_anonymous_users(timestamptz) to service_role;

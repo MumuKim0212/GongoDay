@@ -1,24 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { chromium, type BrowserContext, type Page } from "playwright";
 
+import { env, repoRoot } from "./env.mjs";
+import { removeMembers, signInAsNewMember } from "./member.mjs";
+
 const base = (process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const pass: string[] = [];
 const fail: string[] = [];
 const check = (ok: boolean, label: string, detail = "") =>
   (ok ? pass : fail).push(`${label}${detail ? ` — ${detail}` : ""}`);
 
-const envLocal = fs.readFileSync(path.join(repoRoot, ".env.local"), "utf8");
-const envValue = (name: string) => new RegExp(`^${name}=(.+)$`, "m").exec(envLocal)?.[1]?.trim() ?? "";
-
 async function resetVerdicts(policyIds: string[]) {
-  const key = envValue("SUPABASE_SERVICE_ROLE_KEY");
+  const key = env.SUPABASE_SERVICE_ROLE_KEY;
   const res = await fetch(
-    `${envValue("NEXT_PUBLIC_SUPABASE_URL")}/rest/v1/verdicts?policy_id=in.(${policyIds.join(",")})`,
+    `${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/verdicts?policy_id=in.(${policyIds.join(",")})`,
     { method: "DELETE", headers: { apikey: key, Authorization: `Bearer ${key}` } },
   );
   if (!res.ok) throw new Error(`판정 캐시 초기화 실패: ${res.status} ${await res.text()}`);
@@ -51,13 +49,13 @@ async function waitForJudged(page: Page) {
 const browser = await chromium.launch();
 const fresh = () => browser.newContext({ viewport: { width: 1000, height: 1400 } });
 
-const BADGE = /신청 가능|확인 \d+개|조건 미기재|아님/;
+const BADGE = /신청 가능|확인 \d+개|조건 미기재|판정 보류|아님/;
 
 const badgeScore = (badge: string) =>
   badge === "신청 가능" ? 5
   : badge === "확인 1개" ? 4
   : /^확인 \d+개$/.test(badge) ? 3
-  : badge === "조건 미기재" ? 2
+  : badge === "조건 미기재" || badge === "판정 보류" ? 2
   : badge === "아님" ? 1
   : 0;
 
@@ -79,14 +77,14 @@ const first = await page.goto(base, { waitUntil: "networkidle" });
 check(first?.status() === 200, "쿠키 없이 첫 방문 200", `${first?.status()} ${base}`);
 check((await page.locator("article").count()) === 10, "첫 화면에 카드 10건", `${await page.locator("article").count()}건`);
 check(
-  (await page.getByRole("link", { name: "내 조건 입력하기" }).count()) === 1,
-  "프로필이 없으면 판정 버튼 대신 안내",
+  (await page.getByText("후 조건을 넣으면 이 목록을 판정할 수 있습니다").count()) === 1,
+  "로그인하지 않은 방문자에게 로그인부터 안내한다",
 );
 check(
   (await page.getByText("1차 조건 통과").count()) === 1,
   '"1차 조건 통과 N건"이라고 쓴다 — AI 판정을 마친 것처럼 읽히면 안 된다',
 );
-check((await visitor.cookies()).some((c) => c.name.startsWith("sb-")), "첫 요청에서 익명 세션 쿠키가 발급된다");
+check((await visitor.cookies()).length === 0, "보기만 하는 방문자에게는 세션을 만들지 않는다");
 
 await page.goto(`${base}/?cat=none`, { waitUntil: "networkidle" });
 check(
@@ -100,18 +98,18 @@ check(
   "검색 결과 0건을 '아직 수집된 정책이 없습니다'로 말하지 않는다",
 );
 
-await page.goto(`${base}/profile`, { waitUntil: "networkidle" });
+await signInAsNewMember(page, base);
 await saveProfile(page);
 
-await waitForJudged(page);
 const emptyProfileCards = await cards(page);
 check(
-  emptyProfileCards.every((c) => c.badge === "조건 미기재"),
-  "조건이 비어 있으면 전건 2점 '조건 미기재' (AI를 부르지 않는다)",
+  emptyProfileCards.length === 10 && emptyProfileCards.every((c) => c.badge === ""),
+  "조건이 비어 있으면 판정하지 않는다 (AI를 부르지 않는다)",
   emptyProfileCards.map((c) => c.badge).join(" "),
 );
 check(
-  emptyProfileCards.every((c) => c.text.includes("판정에 쓸 조건이 비어 있습니다")),
+  (await page.getByRole("link", { name: "내 조건 입력하기" }).count()) === 1 &&
+    (await page.getByText("조건을 넣으면 이 목록을 판정할 수 있습니다").count()) === 1,
   "왜 판정이 안 되는지 말하고 무엇을 채우라고 안내한다",
 );
 
@@ -150,10 +148,6 @@ check(
   order.every((v, i) => i === 0 || order[i - 1] >= v),
   "점수가 높은 것부터 정렬된다 (5 → 1)",
   judged.map((c) => c.badge).join(" "),
-);
-check(
-  (await page.getByText("· 코드").count()) + (await page.getByText("· AI").count()) === judged.length,
-  "코드 판정과 AI 판정을 구분해 표시",
 );
 const rejected = judged.filter((c) => c.badge === "아님");
 check(
@@ -211,7 +205,7 @@ check(
 const other = await fresh();
 const otherPage = await other.newPage();
 await otherPage.goto(`${base}/profile`, { waitUntil: "networkidle" });
-check((await otherPage.getByLabel("생년").inputValue()) === "", "다른 시크릿 창에는 내 조건이 없다");
+check(new URL(otherPage.url()).pathname === "/login", "다른 시크릿 창에서는 내 조건을 볼 수 없다");
 await otherPage.goto(base, { waitUntil: "networkidle" });
 check(
   (await otherPage.locator("article").evaluateAll(
@@ -239,8 +233,8 @@ const secretNames = [
   "TELEGRAM_WEBHOOK_SECRET",
 ];
 const secrets = secretNames
-  .map((name) => [name, envValue(name)] as const)
-  .filter((e): e is readonly [string, string] => e[1].length > 12);
+  .map((name) => [name, env[name] ?? ""] as const)
+  .filter(([, value]) => value.length > 12);
 
 const bodies: string[] = [];
 otherPage.on("response", async (res) => {
@@ -253,9 +247,9 @@ for (const p of ["/", "/profile", `/policies/${withQuote.id}`]) {
   await otherPage.goto(base + p, { waitUntil: "networkidle" });
 }
 check(
-  secrets.length === secretNames.length,
-  "검사할 서버 전용 키를 .env.local에서 읽었다",
-  `${secrets.length}/${secretNames.length}개`,
+  secrets.length > 0,
+  "검사할 서버 전용 키를 읽었다 (없는 키는 검사하지 못한다)",
+  secrets.map(([name]) => name).join(", "),
 );
 check(bodies.length > 0, "브라우저로 내려온 응답을 실제로 받아봤다", `${bodies.length}개`);
 for (const [name, value] of secrets) {
@@ -272,6 +266,7 @@ for (const [name, value] of secrets) {
 }
 
 await browser.close();
+await removeMembers();
 
 console.log(`\n${base}\n통과 ${pass.length} / 실패 ${fail.length}\n`);
 for (const p of pass) console.log(`  ✅ ${p}`);

@@ -1,13 +1,21 @@
 import Link from "next/link";
 
 import { CATEGORY_LABELS, type Category } from "@/lib/sources/category";
-import { needsPeriodCheck } from "@/lib/policies/deadline";
+import { closedLabel, needsPeriodCheck } from "@/lib/policies/deadline";
 import type { PolicyListRow } from "@/lib/policies/query";
 import { normalize } from "@/lib/verdict/normalize";
-import { SCORE_HINTS, scoreOf } from "@/lib/verdict/score";
+import { scoreHint, scoreOf } from "@/lib/verdict/score";
 import type { DecidedVerdict } from "@/lib/verdict/validate";
 
-import { CategoryBadge, ErrorBadge, ScoreBadge, SourceKicker, VerdictBadgeSkeleton } from "./badges";
+import {
+  CategoryBadge,
+  ClosedBadge,
+  ErrorBadge,
+  JUDGE_FAILED,
+  ScoreBadge,
+  SourceKicker,
+  VerdictBadgeSkeleton,
+} from "./badges";
 
 export function PolicyCard({
   policy,
@@ -20,29 +28,26 @@ export function PolicyCard({
   judging?: boolean;
   failed?: boolean;
 }) {
-  const score = verdict ? scoreOf(verdict) : null;
-  const dimmed = score === 1;
+  const closed = closedLabel(policy);
+  const dimmed = closed !== null || (verdict !== null && scoreOf(verdict) === 1);
 
   const facts = [
     policy.org_name,
     policy.apply_period ? `신청기간 ${policy.apply_period}` : null,
-    needsPeriodCheck(policy.apply_period, policy.apply_end) ? "기간 확인 필요" : null,
+    closed === null && needsPeriodCheck(policy.apply_period, policy.apply_end) ? "기간 확인 필요" : null,
   ].filter((v): v is string => v !== null);
 
   return (
-    <article className={`card elev-sm gap-1.5 ${dimmed ? "opacity-60" : ""}`}>
+    <article className={`card gap-1.5 ${dimmed ? "bg-transparent grayscale" : "elev-sm"}`}>
       <div className="flex items-start justify-between gap-4">
         <SourceKicker source={policy.source} />
 
-        {failed ? (
-          <ErrorBadge reason={verdict?.reason ?? null} />
-        ) : verdict && score ? (
-          <ScoreBadge
-            score={score}
-            checkCount={verdict.checks.length}
-            verdict={verdict.verdict}
-            reason={verdict.reason}
-          />
+        {closed !== null ? (
+          <ClosedBadge label={closed} />
+        ) : failed ? (
+          <ErrorBadge />
+        ) : verdict ? (
+          <ScoreBadge verdict={verdict} />
         ) : judging ? (
           <VerdictBadgeSkeleton />
         ) : null}
@@ -63,8 +68,8 @@ export function PolicyCard({
       ) : null}
 
       {failed ? (
-        <p className="card-body">{verdict?.reason ?? "서버 오류로 적합도 판정에 실패했습니다."}</p>
-      ) : verdict ? (
+        <p className="card-body">{JUDGE_FAILED}</p>
+      ) : verdict && closed === null ? (
         <VerdictDetail verdict={verdict} />
       ) : (
         <p className="card-body line-clamp-2">{policy.summary ?? policy.eligibility_text ?? ""}</p>
@@ -100,8 +105,8 @@ function VerdictDetail({ verdict }: { verdict: DecidedVerdict }) {
             ))}
           </ul>
         </div>
-      ) : verdict.verdict === "unclear" ? (
-        <p className="text-micro text-muted">{SCORE_HINTS[2]}</p>
+      ) : scoreOf(verdict) === 2 ? (
+        <p className="text-micro text-muted">{scoreHint(verdict)}</p>
       ) : null}
 
       {blockers.length > 0 ? (

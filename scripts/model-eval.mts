@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import {
   SYSTEM_PROMPT,
@@ -14,16 +13,7 @@ import { RESPONSE_SCHEMA as GEMINI_SCHEMA } from "../src/lib/verdict/gemini";
 import { RESPONSE_SCHEMA as OPENAI_SCHEMA } from "../src/lib/verdict/openai";
 import { scoreOf } from "../src/lib/verdict/score";
 import { checkGate, type PolicyConditions, type Profile } from "../src/lib/verdict/gate";
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const env = Object.fromEntries(
-  fs
-    .readFileSync(path.join(repoRoot, ".env.local"), "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#") && l.includes("="))
-    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
-);
+import { env, repoRoot } from "./env.mjs";
 
 const MODELS = (
   process.env.MODELS ??

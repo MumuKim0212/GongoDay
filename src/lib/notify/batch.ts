@@ -1,4 +1,4 @@
-import { aiDisabledVerdict, applyGate } from "@/lib/verdict/decide";
+import { applyGate } from "@/lib/verdict/decide";
 import type { PolicyConditions, Profile } from "@/lib/verdict/gate";
 import type { Usage } from "@/lib/verdict/openai";
 import { buildProfileText, type PolicySourceFields } from "@/lib/verdict/prompt";
@@ -32,23 +32,26 @@ export type NotifyStats = {
   outputTokens: number;
 };
 
+// retry: try again on the next run. rejected: this message will never arrive.
+export type SendOutcome = "sent" | "retry" | "rejected";
+
 export type NotifyDeps = {
   elapsedMs: () => number;
-  aiEnabled: boolean;
   loadCache: (policyIds: string[], signatures: string[]) => Promise<VerdictRow[]>;
   loadSent: (policyIds: string[], profileIds: string[]) => Promise<{ policy_id: string; profile_id: string }[]>;
   reserve: (want: number) => Promise<number>;
+  refund: (count: number) => Promise<void>;
   judge: (
     profileText: string,
     policy: NotifyPolicy,
-  ) => Promise<{ decided: DecidedVerdict; usage: Usage; failed: boolean }>;
+  ) => Promise<{ decided: DecidedVerdict; usage: Usage; failed: boolean; billed: boolean }>;
   saveVerdicts: (rows: VerdictRow[]) => Promise<void>;
   send: (
     recipient: Recipient,
     policy: NotifyPolicy,
     verdict: DecidedVerdict,
     score: number,
-  ) => Promise<boolean>;
+  ) => Promise<SendOutcome>;
   recordSent: (policyId: string, profileId: string) => Promise<void>;
   markChecked: (policyIds: string[]) => Promise<number>;
 };
@@ -82,9 +85,10 @@ export async function runNotifyBatch(
     group.recipients.push(r);
   }
 
+  const paused = new Set<string>();
   for (const chunk of chunks(policies, POLICY_CHUNK)) {
     if (deps.elapsedMs() >= SEND_CUTOFF_MS) return;
-    await processChunk(chunk, groups, recipients, stats, deps);
+    await processChunk(chunk, groups, recipients, paused, stats, deps);
   }
 }
 
@@ -92,6 +96,7 @@ async function processChunk(
   chunk: NotifyPolicy[],
   groups: Map<string, SignatureGroup>,
   recipients: Recipient[],
+  paused: Set<string>,
   stats: NotifyStats,
   deps: NotifyDeps,
 ): Promise<void> {
@@ -135,11 +140,6 @@ async function processChunk(
 
       if (group.profileText === "") continue;
 
-      if (!deps.aiEnabled) {
-        ready.push({ policy, verdict: aiDisabledVerdict(), group });
-        continue;
-      }
-
       jobs.push({ policy, signature, group });
     }
   }
@@ -151,13 +151,15 @@ async function processChunk(
     const batch = jobs.slice(next, next + AI_CONCURRENCY);
     const granted = await deps.reserve(batch.length);
     const rows: VerdictRow[] = [];
+    let unbilled = 0;
 
     await Promise.all(
       batch.slice(0, granted).map(async ({ policy, signature, group }) => {
         stats.aiCalled++;
-        const { decided, usage, failed } = await deps.judge(group.profileText, policy);
+        const { decided, usage, failed, billed } = await deps.judge(group.profileText, policy);
         stats.promptTokens += usage.promptTokens;
         stats.outputTokens += usage.outputTokens;
+        if (!billed) unbilled++;
         if (failed) {
           stats.aiFailed++;
           incomplete.add(policy.id);
@@ -169,6 +171,7 @@ async function processChunk(
     );
 
     if (rows.length > 0) await deps.saveVerdicts(rows);
+    if (unbilled > 0) await deps.refund(unbilled);
     next += granted;
     if (granted < batch.length) break;
   }
@@ -180,17 +183,24 @@ async function processChunk(
       const pair = `${policy.id}:${recipient.id}`;
       if (score < recipient.telegram_notify_min_score || sent.has(pair)) continue;
 
-      if (deps.elapsedMs() >= SEND_CUTOFF_MS) {
+      if (deps.elapsedMs() >= SEND_CUTOFF_MS || paused.has(recipient.id)) {
         incomplete.add(policy.id);
         continue;
       }
 
-      if (await deps.send(recipient, policy, verdict, score)) {
+      const outcome = await deps.send(recipient, policy, verdict, score);
+      if (outcome === "sent") {
         stats.sent++;
         sent.add(pair);
         await deps.recordSent(policy.id, recipient.id);
-      } else {
-        stats.sendFailed++;
+        continue;
+      }
+
+      stats.sendFailed++;
+      if (outcome === "retry") {
+        // Leave the rest for the next run too: sending on into a rate limit only makes it longer.
+        incomplete.add(policy.id);
+        paused.add(recipient.id);
       }
     }
   }

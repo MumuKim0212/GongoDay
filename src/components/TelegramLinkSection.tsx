@@ -4,18 +4,15 @@ import { useActionState } from "react";
 
 import { setNotifyMinScore, unlinkTelegram, type SaveState } from "@/app/profile/actions";
 import { TelegramLinkButton } from "@/components/TelegramLinkButton";
+import { submitWith } from "@/lib/form";
 
 export function TelegramLinkSection({
-  isAnonymous,
   telegramChatId,
   notifyMinScore,
 }: {
-  isAnonymous: boolean;
   telegramChatId: string | null;
   notifyMinScore: number | null;
 }) {
-  if (isAnonymous) return null;
-
   if (telegramChatId === null) {
     return (
       <Section legend="텔레그램 알림">
@@ -41,7 +38,11 @@ function MinScoreForm({ notifyMinScore }: { notifyMinScore: number | null }) {
   const [state, formAction, pending] = useActionState<SaveState, FormData>(setNotifyMinScore, null);
 
   return (
-    <form action={formAction} className="flex flex-wrap items-center gap-2">
+    <form
+      action={formAction}
+      onSubmit={submitWith(formAction)}
+      className="flex flex-wrap items-center gap-2"
+    >
       <label className="text-sub" htmlFor="min_score">
         알림 받을 최소 점수
       </label>

@@ -164,7 +164,11 @@ export async function readFeed(
   const supabase = await connect();
   let select = applyFilters(
     supabase.from("policies").select(FEED_COLUMNS),
-    { ...defaultFilters(), categories, regionSido: sido },
+    {
+      ...defaultFilters(),
+      categories: categories.length > 0 ? categories : null,
+      conditions: { birthYear: null, regionSido: sido, regionSigungu: null },
+    },
     "filtered",
   );
   if (after !== null) select = select.or(afterFilter(after));

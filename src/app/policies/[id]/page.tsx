@@ -1,29 +1,35 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { BackToList } from "@/components/BackToList";
 import { CategoryBadge, ScoreBadge } from "@/components/badges";
 import { QuoteHighlight } from "@/components/QuoteHighlight";
-import { isExpired } from "@/lib/policies/deadline";
+import { ScrapButton } from "@/components/ScrapButton";
+import { closedLabel, type Closing } from "@/lib/policies/deadline";
 import { normalizeProfile } from "@/lib/profile/normalize";
 import { CATEGORY_LABELS, type Category } from "@/lib/sources/category";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { sessionUser } from "@/lib/supabase/session";
 import { locateQuote } from "@/lib/verdict/normalize";
-import { buildSourceText, sourceSections, type PolicySourceFields } from "@/lib/verdict/prompt";
+import {
+  buildProfileText,
+  buildSourceText,
+  sourceSections,
+  type PolicySourceFields,
+} from "@/lib/verdict/prompt";
 import { SIGNATURE_COLUMNS, profileSignature } from "@/lib/verdict/signature";
-import { SCORE_HINTS, scoreOf } from "@/lib/verdict/score";
+import { scoreHint } from "@/lib/verdict/score";
 import type { DecidedVerdict } from "@/lib/verdict/validate";
-
-import { toggleScrap } from "./actions";
 
 export const dynamic = "force-dynamic";
 
 const DETAIL_COLUMNS =
   "id, source, title, summary, org_name, org_type, eligibility_text, criteria_text," +
   "support_text, income_text, etc_text, apply_period, biz_period_etc," +
-  "apply_method_text, document_text, screening_text, categories, source_url, apply_end";
+  "apply_method_text, document_text, screening_text, categories, source_url, apply_end, closed_reason";
 
-type DetailRow = PolicySourceFields & {
+type DetailRow = PolicySourceFields & Closing & {
   id: string;
   source: "youth" | "gov24";
   org_type: string | null;
@@ -32,7 +38,6 @@ type DetailRow = PolicySourceFields & {
   screening_text: string | null;
   categories: string[];
   source_url: string | null;
-  apply_end: string | null;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -61,23 +66,41 @@ export default async function PolicyDetailPage({ params }: PageProps<"/policies/
   if (!data) notFound();
 
   const policy = data as unknown as DetailRow;
+  const sourceName = policy.source === "youth" ? "온통청년" : "정부24";
 
-  if (isExpired(policy.apply_end)) {
+  const user = await sessionUser(supabase);
+  const isMember = user !== null && !user.isAnonymous;
+
+  const { data: scrapRow } = user
+    ? await supabase
+        .from("scraps")
+        .select("policy_id")
+        .eq("user_id", user.id)
+        .eq("policy_id", policy.id)
+        .maybeSingle()
+    : { data: null };
+
+  if (closedLabel(policy) !== null) {
+    const delisted = policy.closed_reason === "delisted";
     return (
       <Shell>
-        <Notice title="신청 기간이 끝난 공고입니다" body={`${policy.title} · 마감일 ${policy.apply_end}`} />
+        <Notice
+          title={delisted ? `${sourceName}에서 삭제된 공고입니다` : "신청 기간이 끝난 공고입니다"}
+          body={policy.apply_end ? `${policy.title} · 마감일 ${policy.apply_end}` : policy.title}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {policy.source_url && !delisted ? <SourceLink href={policy.source_url} /> : null}
+          {scrapRow ? <ScrapButton policyId={policy.id} scrapped /> : null}
+        </div>
       </Shell>
     );
   }
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  const { data: profileRow } = user
+  const { data: profileRow } = isMember
     ? await supabase.from("profiles").select(SIGNATURE_COLUMNS).eq("id", user.id).maybeSingle()
     : { data: null };
-  const profile = profileRow ? normalizeProfile(profileRow) : null;
+  const saved = profileRow ? normalizeProfile(profileRow) : null;
+  const profile = saved !== null && buildProfileText(saved) !== "" ? saved : null;
 
   const { data: verdictRow } = profile
     ? await createAdminClient()
@@ -88,15 +111,6 @@ export default async function PolicyDetailPage({ params }: PageProps<"/policies/
         .maybeSingle()
     : { data: null };
   const verdict = verdictRow as unknown as DecidedVerdict | null;
-
-  const { data: scrapRow } = user
-    ? await supabase
-        .from("scraps")
-        .select("policy_id")
-        .eq("user_id", user.id)
-        .eq("policy_id", policy.id)
-        .maybeSingle()
-    : { data: null };
 
   const sourceText = buildSourceText(policy);
   const sections = sourceSections(policy);
@@ -115,20 +129,11 @@ export default async function PolicyDetailPage({ params }: PageProps<"/policies/
       <header>
         <div className="flex items-start justify-between gap-4">
           <h1 className="text-title">{policy.title}</h1>
-          {verdict ? (
-            <ScoreBadge
-              score={scoreOf(verdict)}
-              checkCount={verdict.checks.length}
-              verdict={verdict.verdict}
-              reason={verdict.reason}
-            />
-          ) : null}
+          {verdict ? <ScoreBadge verdict={verdict} /> : null}
         </div>
 
         <p className="text-small text-muted mt-2">
-          {[policy.source === "youth" ? "온통청년" : "정부24", policy.org_name]
-            .filter((v): v is string => Boolean(v))
-            .join(" · ")}
+          {[sourceName, policy.org_name].filter(Boolean).join(" · ")}
         </p>
 
         {policy.categories.length > 0 ? (
@@ -142,29 +147,12 @@ export default async function PolicyDetailPage({ params }: PageProps<"/policies/
 
       <section className="mt-4 flex flex-wrap items-center gap-2">
         {policy.source_url ? (
-          <a
-            href={policy.source_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn btn-secondary"
-          >
-            원문 보기 ↗
-          </a>
+          <SourceLink href={policy.source_url} />
         ) : (
           <span className="text-micro text-muted">이 정책에는 원문 링크가 없습니다</span>
         )}
 
-        {user ? (
-          <form action={toggleScrap}>
-            <input type="hidden" name="policy_id" value={policy.id} />
-            <input type="hidden" name="scrapped" value={scrapRow ? "1" : "0"} />
-            <button type="submit" className={scrapRow ? "btn btn-ghost" : "btn btn-secondary"}>
-              {scrapRow ? "★ 스크랩 해제" : "☆ 스크랩"}
-            </button>
-          </form>
-        ) : (
-          <span className="text-micro text-muted">세션이 없어 스크랩할 수 없습니다</span>
-        )}
+        <ScrapButton policyId={policy.id} scrapped={scrapRow !== null} />
       </section>
 
       <hr className="border-divider mt-5 border-t" />
@@ -174,7 +162,7 @@ export default async function PolicyDetailPage({ params }: PageProps<"/policies/
         {verdict ? (
           <>
             {verdict.reason ? <p className="text-compact">{verdict.reason}</p> : null}
-            <p className="text-micro text-muted">{SCORE_HINTS[scoreOf(verdict)]}</p>
+            <p className="text-micro text-muted">{scoreHint(verdict)}</p>
 
             {verdict.checks.length > 0 ? (
               <div className="rounded-sm bg-[var(--paper)] p-3">
@@ -203,6 +191,16 @@ export default async function PolicyDetailPage({ params }: PageProps<"/policies/
               </p>
             ) : null}
           </>
+        ) : profile === null ? (
+          <p className="text-compact">
+            <Link
+              href={isMember ? "/profile" : "/login?redirect=/profile"}
+              className="text-accent-ink underline underline-offset-2"
+            >
+              {isMember ? "내 조건" : "로그인"}
+            </Link>
+            {isMember ? "을" : "하고 내 조건을"} 입력하면 신청할 수 있는지 판정합니다.
+          </p>
         ) : (
           <p className="text-compact">
             아직 판정하지 않은 정책입니다.{" "}
@@ -261,6 +259,14 @@ function Shell({ children }: { children: React.ReactNode }) {
       <BackToList className="btn btn-ghost px-0">← 목록으로</BackToList>
       <div className="mt-3">{children}</div>
     </main>
+  );
+}
+
+function SourceLink({ href }: { href: string }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="btn btn-secondary">
+      원문 보기 ↗
+    </a>
   );
 }
 

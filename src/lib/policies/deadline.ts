@@ -38,8 +38,26 @@ export function isExpired(applyEnd: string | null, today = todayInSeoul()): bool
   return applyEnd !== null && applyEnd < today;
 }
 
-export function openFilter(today = todayInSeoul()): string {
-  return `apply_end.is.null,apply_end.gte.${today}`;
+export type Closing = {
+  // 'ended': the source says so. 'delisted': the source no longer lists it.
+  closed_reason: "ended" | "delisted" | null;
+  apply_end: string | null;
+};
+
+export function closedLabel({ closed_reason, apply_end }: Closing, today = todayInSeoul()): string | null {
+  if (closed_reason === "delisted") return "원문 삭제됨";
+  return closed_reason === "ended" || isExpired(apply_end, today) ? "마감" : null;
+}
+
+// The SQL side of closedLabel(): change both together.
+export function onlyOpen<Q>(query: Q, today = todayInSeoul()): Q {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- PostgREST 빌더는 체이닝마다 타입이 바뀐다
+  return (query as any).is("closed_reason", null).or(`apply_end.is.null,apply_end.gte.${today}`);
+}
+
+export function onlyClosed<Q>(query: Q, today = todayInSeoul()): Q {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 위와 같다
+  return (query as any).or(`closed_reason.not.is.null,apply_end.lt.${today}`);
 }
 
 export function needsPeriodCheck(period: string | null, applyEnd: string | null): boolean {

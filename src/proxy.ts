@@ -2,16 +2,18 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/supabase/env";
+import { sessionOptions, sessionUser } from "@/lib/supabase/session";
 
+// Refreshes an expiring session. It never creates one: a failed read here must not replace a member's cookie.
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
 
-  const supabase = createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    cookies: {
-      getAll() {
-        return request.cookies.getAll();
-      },
-      setAll(cookiesToSet) {
+  const supabase = createServerClient(
+    SUPABASE_URL,
+    SUPABASE_ANON_KEY,
+    sessionOptions({
+      getAll: () => request.cookies.getAll(),
+      setAll(cookiesToSet, headers) {
         for (const { name, value } of cookiesToSet) {
           request.cookies.set(name, value);
         }
@@ -19,20 +21,14 @@ export async function proxy(request: NextRequest) {
         for (const { name, value, options } of cookiesToSet) {
           response.cookies.set(name, value, options);
         }
+        for (const [key, value] of Object.entries(headers)) {
+          response.headers.set(key, value);
+        }
       },
-    },
-  });
+    }),
+  );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  // Only a browser opening a page gets a user: agents, crawlers and link previews send no cookie back.
-  const isPageVisit =
-    request.headers.get("sec-fetch-dest") === "document" && !request.nextUrl.pathname.startsWith("/api/");
-  if (!user && isPageVisit) {
-    await supabase.auth.signInAnonymously();
-  }
+  await sessionUser(supabase);
 
   return response;
 }

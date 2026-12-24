@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 
 import { log } from "@/lib/log";
-import { openFilter } from "@/lib/policies/deadline";
+import { onlyOpen } from "@/lib/policies/deadline";
 import { PAGE_SIZE } from "@/lib/policies/query";
 import { normalizeProfile } from "@/lib/profile/normalize";
-import { reserveAiCalls } from "@/lib/quota";
+import { alertAiDown, refundAiCalls, reserveAiCalls } from "@/lib/quota";
 import { isAiEnabled } from "@/lib/settings";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -93,11 +93,9 @@ export async function POST(req: Request) {
   const signature = profileSignature(profile);
   const profileText = buildProfileText(profile);
 
-  const { data: policyRows, error: policyError } = await supabase
-    .from("policies")
-    .select(POLICY_COLUMNS)
-    .in("id", policyIds)
-    .or(openFilter());
+  const { data: policyRows, error: policyError } = await onlyOpen(
+    supabase.from("policies").select(POLICY_COLUMNS).in("id", policyIds),
+  );
 
   if (policyError) {
     log.error("verdicts.policies_failed", { count: policyIds.length, message: policyError.message });
@@ -196,9 +194,11 @@ export async function POST(req: Request) {
       for (const [id, v] of Object.entries(verdicts)) line({ t: "v", id, v });
       if (overLimit > 0) line({ t: "limit", count: overLimit, checked: granted !== null });
 
+      let unbilled = 0;
       await Promise.all(
         judgeable.map(async (policy) => {
-          const { decided, usage, failed } = await callAndValidate(profileText, policy);
+          const { decided, usage, failed, billed } = await callAndValidate(profileText, policy);
+          if (!billed) unbilled++;
 
           stats.prompt_tokens += usage.promptTokens;
           stats.output_tokens += usage.outputTokens;
@@ -214,9 +214,11 @@ export async function POST(req: Request) {
         }),
       );
 
+      await refundAiCalls(db, user.id, unbilled);
+
       if (toSave.length > 0) {
         const { error } = await db.from("verdicts").upsert(
-          toSave.map((row) => ({ ...row, requested_by: user.id, profile_signature: signature })),
+          toSave.map((row) => ({ ...row, profile_signature: signature })),
           { onConflict: "policy_id,profile_signature" },
         );
         if (error) {
@@ -247,6 +249,7 @@ export async function POST(req: Request) {
       if (ledgerError) {
         log.warn("verdicts.ledger_failed", { message: ledgerError.message });
       }
+      await alertAiDown(db, stats.ai_called, stats.ai_failed);
 
       line({ t: "done", stats });
       controller.close();

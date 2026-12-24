@@ -1,3 +1,6 @@
+// Below the 60 s route limit even after retries (lib/sync/run.ts).
+export const FETCH_TIMEOUT_MS = 10_000;
+
 export type PolicyInsert = {
   source: "youth" | "gov24";
   external_id: string;
@@ -32,6 +35,8 @@ export type PolicyInsert = {
   keywords: string | null;
   apply_period: string | null;
   apply_end: string | null;
+  // Always sent, so a policy that is listed again after 'delisted' opens again.
+  closed_reason: "ended" | null;
   biz_period_etc: string | null;
   source_url: string | null;
 
@@ -59,6 +64,13 @@ export function text(v: unknown): string | null {
   return v.trim() || null;
 }
 
+// Some addresses come without a scheme ("www.x.kr/a"), and some are not addresses at all ("전화문의").
+export function link(v: unknown): string | null {
+  const s = text(v);
+  if (s === null || /^https?:\/\//i.test(s)) return s;
+  return /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?$/.test(s) ? `http://${s}` : null;
+}
+
 export function int(v: unknown): number | null {
   if (v == null || v === "") return null;
   const n = Number.parseInt(String(v), 10);
@@ -70,15 +82,16 @@ export function age(v: unknown): number | null {
   return n === 0 ? null : n;
 }
 
+// Both sources send Korean local time without an offset.
 export function timestamp(v: unknown): string | null {
   const s = text(v);
   if (!s) return null;
   const digits = s.replace(/\D/g, "");
   let iso: string;
   if (digits.length >= 14) {
-    iso = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}T${digits.slice(8, 10)}:${digits.slice(10, 12)}:${digits.slice(12, 14)}Z`;
+    iso = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}T${digits.slice(8, 10)}:${digits.slice(10, 12)}:${digits.slice(12, 14)}+09:00`;
   } else if (digits.length >= 8) {
-    iso = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}T00:00:00Z`;
+    iso = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}T00:00:00+09:00`;
   } else {
     return null;
   }

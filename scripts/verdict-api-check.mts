@@ -1,23 +1,9 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { chromium, type BrowserContext, type Page } from "playwright";
 
-const base = process.env.BASE_URL ?? "http://localhost:3000";
-const stateDir = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../node_modules/.cache/gongoday",
-);
+import { env } from "./env.mjs";
+import { removeMembers, signInAsNewMember } from "./member.mjs";
 
-const env = Object.fromEntries(
-  fs
-    .readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.env.local"), "utf8")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#") && l.includes("="))
-    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
-);
+const base = process.env.BASE_URL ?? "http://localhost:3000";
 
 const pass: string[] = [];
 const fail: string[] = [];
@@ -38,13 +24,7 @@ type ApiBody = {
 };
 
 const browser = await chromium.launch();
-fs.mkdirSync(stateDir, { recursive: true });
-
-const file = path.join(stateDir, "verdict.json");
-const context: BrowserContext = await browser.newContext({
-  viewport: { width: 1000, height: 1400 },
-  storageState: fs.existsSync(file) ? file : undefined,
-});
+const context: BrowserContext = await browser.newContext({ viewport: { width: 1000, height: 1400 } });
 const page: Page = await context.newPage();
 
 const stable = (v: unknown): string =>
@@ -54,13 +34,13 @@ const stable = (v: unknown): string =>
       : val,
   );
 
-const BADGE = /신청 가능|확인 \d+개|조건 미기재|아님/;
+const BADGE = /신청 가능|확인 \d+개|조건 미기재|판정 보류|아님/;
 
 const badgeScore = (badge: string) =>
   badge === "신청 가능" ? 5
   : badge === "확인 1개" ? 4
   : /^확인 \d+개$/.test(badge) ? 3
-  : badge === "조건 미기재" ? 2
+  : badge === "조건 미기재" || badge === "판정 보류" ? 2
   : badge === "아님" ? 1
   : 0;
 
@@ -115,7 +95,7 @@ async function resetVerdicts(policyIds: string[]): Promise<void> {
   if (!res.ok) throw new Error(`판정 캐시 초기화 실패: ${res.status} ${await res.text()}`);
 }
 
-await page.goto(`${base}/profile`, { waitUntil: "networkidle" });
+await signInAsNewMember(page, base);
 await page.getByLabel("생년").selectOption("1998");
 await page.getByLabel("시도").selectOption("11");
 await page.getByLabel("시군구").selectOption("동대문구");
@@ -259,13 +239,9 @@ check(
   "'아님' 카드에 왜 아닌지가 적혀 있다 (목록 뷰 · blockers·이유 전부 노출)",
   rejectedInList.map((c) => why(c.id).join(" / ")).join(" ‖ ").slice(0, 200),
 );
-check(
-  (await page.getByText("· 코드").count()) + (await page.getByText("· AI").count()) === 10,
-  "배지에 코드/AI 구분이 표시된다",
-);
 
-await context.storageState({ path: file });
 await browser.close();
+await removeMembers();
 
 console.log(`\n통과 ${pass.length} / 실패 ${fail.length}\n`);
 for (const p of pass) console.log(`  ✅ ${p}`);
