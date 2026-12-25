@@ -4,7 +4,7 @@ import { BackToList } from "@/components/BackToList";
 
 export const metadata: Metadata = { title: "개인정보 처리방침 · 오늘공고" };
 
-const EFFECTIVE_DATE = "2026-12-24";
+const EFFECTIVE_DATE = "2026-12-25";
 
 const COLLECTED = [
   {
@@ -61,6 +61,13 @@ const RECIPIENTS = [
     until: "Vercel의 접속 기록 보관 기간",
   },
   {
+    name: "Google (Gmail)",
+    where: "국외",
+    task: "가입 확인과 비밀번호 재설정 메일 발송",
+    items: "이메일 주소, 메일 내용",
+    until: "발송 계정의 보낸 메일함을 비울 때까지. 탈퇴한 뒤에도 남아 있을 수 있습니다",
+  },
+  {
     name: "OpenAI",
     where: "미국",
     task: "신청 자격 판정",
@@ -110,9 +117,9 @@ export default function PrivacyPage() {
           ))}
         </dl>
         <p className="mt-4">
-          OpenAI에는 판정할 때마다, Telegram에는 알림을 보낼 때마다 암호화된 통신으로 전달합니다. 원하지 않으면 내
-          조건을 비워 두거나 텔레그램을 연결하지 않으면 됩니다. 이때 자격 판정이나 알림만 쓸 수 없고 목록과 상세는
-          그대로 볼 수 있습니다.
+          Google에는 메일을 보낼 때마다, OpenAI에는 판정할 때마다, Telegram에는 알림을 보낼 때마다 암호화된 통신으로
+          전달합니다. 원하지 않으면 가입하지 않거나, 내 조건을 비워 두거나, 텔레그램을 연결하지 않으면 됩니다. 이때 그
+          기능만 쓸 수 없고 목록과 상세는 그대로 볼 수 있습니다.
         </p>
       </Section>
 
