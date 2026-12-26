@@ -49,7 +49,7 @@ function MinScoreForm({ notifyMinScore }: { notifyMinScore: number | null }) {
       className="flex flex-wrap items-center gap-2"
     >
       <label className="text-sub" htmlFor="min_score">
-        알림 받을 최소 점수
+        알림 받을 공고
       </label>
       <select
         id="min_score"
@@ -58,11 +58,11 @@ function MinScoreForm({ notifyMinScore }: { notifyMinScore: number | null }) {
         className="input md:w-auto"
       >
         <option value="">알림 끔</option>
-        <option value="5">5점 (신청 가능)만</option>
-        <option value="4">4점 이상 (확인할 것 1개)</option>
-        <option value="3">3점 이상 (확인할 것 2개 이상)</option>
-        <option value="2">2점 이상 (조건 미기재)</option>
-        <option value="1">1점 이상 (전부)</option>
+        <option value="5">신청 가능한 공고만</option>
+        <option value="4">확인할 것이 1개인 공고까지</option>
+        <option value="3">확인할 것이 2개 이상인 공고까지</option>
+        <option value="2">조건 미기재·판정 보류 공고까지</option>
+        <option value="1">조건이 맞지 않는 공고까지 모두</option>
       </select>
       <button type="submit" disabled={pending} className="btn btn-primary">
         {pending ? "저장 중…" : "저장"}

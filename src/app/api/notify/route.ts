@@ -9,6 +9,7 @@ import { alertAiDown, refundAiCalls, reserveAiCalls } from "@/lib/quota";
 import { isAiEnabled } from "@/lib/settings";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { callAndValidate } from "@/lib/verdict/decide";
+import { scoreLabel } from "@/lib/verdict/score";
 import { SIGNATURE_COLUMNS } from "@/lib/verdict/signature";
 import type { DecidedVerdict } from "@/lib/verdict/validate";
 import { sendMessage } from "@/lib/telegram/client";
@@ -159,8 +160,8 @@ export async function POST(req: Request) {
         const { error } = await db.from("verdicts").upsert(rows, { onConflict: "policy_id,profile_signature" });
         if (error) log.error("notify.save_failed", { count: rows.length, message: error.message });
       },
-      send: async (recipient, policy, verdict, score) => {
-        const result = await sendMessage(recipient.telegram_chat_id, formatMessage(policy, verdict, score, origin));
+      send: async (recipient, policy, verdict) => {
+        const result = await sendMessage(recipient.telegram_chat_id, formatMessage(policy, verdict, origin));
         if (result.ok) return "sent";
         log.warn("notify.send_failed", { profileId: recipient.id, reason: result.reason, retry: result.retry });
         return result.retry ? "retry" : "rejected";
@@ -230,10 +231,11 @@ async function finishRun(
   if (error) log.warn("notify.run_update_failed", { message: error.message });
 }
 
-function formatMessage(policy: NotifyPolicy, verdict: DecidedVerdict, score: number, origin: string): string {
-  const lines = [`[${score}점] <b>${escapeHtml(policy.title)}</b>`];
+function formatMessage(policy: NotifyPolicy, verdict: DecidedVerdict, origin: string): string {
+  const lines = [`[${scoreLabel(verdict)}] <b>${escapeHtml(policy.title)}</b>`];
   if (verdict.checks.length > 0) {
-    lines.push(`확인 ${verdict.checks.length}개: ${escapeHtml(verdict.checks[0])}`);
+    const more = verdict.checks.length - 1;
+    lines.push(`확인할 것: ${escapeHtml(verdict.checks[0])}${more > 0 ? ` (외 ${more}개)` : ""}`);
   }
   if (verdict.reason) lines.push(escapeHtml(verdict.reason));
   lines.push("", `상세: ${origin}/policies/${policy.id}`);

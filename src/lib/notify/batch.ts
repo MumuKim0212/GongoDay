@@ -46,12 +46,7 @@ export type NotifyDeps = {
     policy: NotifyPolicy,
   ) => Promise<{ decided: DecidedVerdict; usage: Usage; failed: boolean; billed: boolean }>;
   saveVerdicts: (rows: VerdictRow[]) => Promise<void>;
-  send: (
-    recipient: Recipient,
-    policy: NotifyPolicy,
-    verdict: DecidedVerdict,
-    score: number,
-  ) => Promise<SendOutcome>;
+  send: (recipient: Recipient, policy: NotifyPolicy, verdict: DecidedVerdict) => Promise<SendOutcome>;
   recordSent: (policyId: string, profileId: string) => Promise<void>;
   markChecked: (policyIds: string[]) => Promise<number>;
 };
@@ -188,7 +183,7 @@ async function processChunk(
         continue;
       }
 
-      const outcome = await deps.send(recipient, policy, verdict, score);
+      const outcome = await deps.send(recipient, policy, verdict);
       if (outcome === "sent") {
         stats.sent++;
         sent.add(pair);

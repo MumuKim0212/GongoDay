@@ -70,7 +70,7 @@ export async function POST(req: Request) {
 
   await sendMessage(
     String(chatId),
-    "연결되었습니다. 사이트의 내 조건 페이지에서 알림 받을 최소 점수를 설정해 주세요.",
+    "연결되었습니다. 사이트의 내 조건 페이지에서 알림 받을 공고를 골라 주세요.",
   );
 
   log.info("telegram.linked", { profileId: tokenRow.profile_id });
