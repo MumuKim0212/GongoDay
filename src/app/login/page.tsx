@@ -1,5 +1,7 @@
-import { BackToList } from "@/components/BackToList";
+import { BandPage } from "@/components/BandPage";
+import { HeroTarget } from "@/components/marks";
 import { PasswordLoginForm } from "@/components/PasswordLoginForm";
+import { SiteHeader } from "@/components/SiteHeader";
 import { safeRedirectPath } from "@/lib/redirect";
 
 export const dynamic = "force-dynamic";
@@ -16,12 +18,17 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const message = MESSAGES[String(error)];
 
   return (
-    <main className="max-w-read mx-auto w-full px-4 py-8">
-      <BackToList className="btn btn-ghost px-0">← 목록으로</BackToList>
-
-      {message ? <p className="text-small mt-3 text-center">{message}</p> : null}
-
+    <BandPage
+      header={<SiteHeader />}
+      title="로그인하면 내 조건을 저장할 수 있습니다"
+      lead={
+        <p className={`mt-3 text-[18px] text-balance ${message ? "font-bold" : "text-band-muted"}`}>
+          {message ?? "사는 곳과 태어난 해를 넣으면 공고마다 신청할 수 있는지 알려 드립니다."}
+        </p>
+      }
+      side={<HeroTarget className="-mb-26 h-auto w-90 self-end max-lg:hidden" />}
+    >
       <PasswordLoginForm redirectTo={redirectTo} />
-    </main>
+    </BandPage>
   );
 }

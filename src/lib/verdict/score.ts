@@ -25,12 +25,6 @@ const SCORE_HINTS: Record<Score, string> = {
   1: "원문 근거로 자격을 충족하지 않습니다.",
 };
 
-const VERDICT_LABEL: Record<Verdict, string> = {
-  eligible: "적합",
-  unclear: "애매",
-  ineligible: "부적합",
-};
-
 // Score 2 covers two cases: the source states no condition, or no answer was reached.
 function isHeld(v: DecidedVerdict): boolean {
   if (scoreOf(v) !== 2) return false;
@@ -45,8 +39,4 @@ export function scoreLabel(v: DecidedVerdict): string {
 
 export function scoreHint(v: DecidedVerdict): string {
   return isHeld(v) ? "판정을 끝내지 못했습니다. 원문을 직접 확인하세요." : SCORE_HINTS[scoreOf(v)];
-}
-
-export function badgeHint(v: DecidedVerdict): string {
-  return `${VERDICT_LABEL[v.verdict]}. ${v.reason ?? scoreHint(v)}`;
 }

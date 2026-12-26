@@ -49,12 +49,7 @@ const chip = async (page: Page, groupName: string, label: string) => {
 };
 
 async function passedCount(page: Page): Promise<number> {
-  const text = await page
-    .locator("main > p")
-    .filter({ hasText: "1차 조건 통과" })
-    .first()
-    .innerText();
-  return Number((/통과\s*([\d,]+)/.exec(text)?.[1] ?? "0").replace(/,/g, ""));
+  return Number((await page.locator("#count strong").innerText()).replace(/\D/g, ""));
 }
 
 const anon = await newPage();
@@ -105,7 +100,7 @@ check(
   "저장한 조건이 목록을 좁힌다 (28세·서울·동대문구)",
   `조건 없음 ${before}건 → 조건 있음 ${after}건`,
 );
-check(await a.getByRole("link", { name: "내 조건 수정" }).isVisible(), "프로필이 있으면 수정 링크");
+check(await a.getByRole("link", { name: "조건 고치기", exact: true }).isVisible(), "프로필이 있으면 수정 링크");
 check(await a.locator("header").getByText("검증회원님", { exact: true }).isVisible(), "목록 오른쪽 위에 닉네임이 보인다");
 
 const b = await newPage();

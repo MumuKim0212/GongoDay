@@ -1,5 +1,7 @@
-import { BackToList } from "@/components/BackToList";
+import { BandPage } from "@/components/BandPage";
+import { HeroTarget } from "@/components/marks";
 import { PasswordResetForm } from "@/components/PasswordResetForm";
+import { SiteHeader } from "@/components/SiteHeader";
 import { createClient } from "@/lib/supabase/server";
 import { sessionUser } from "@/lib/supabase/session";
 
@@ -17,13 +19,13 @@ export default async function ResetPasswordPage({ searchParams }: PageProps<"/re
   const isMember = user !== null && !user.isAnonymous;
 
   return (
-    <main className="max-w-read mx-auto w-full px-4 py-8">
-      <BackToList className="btn btn-ghost px-0">← 목록으로</BackToList>
-      <div className="mx-auto mt-6 w-full max-w-[360px]">
-        <h1 className="text-title">비밀번호 재설정</h1>
-        {message ? <p className="text-small mt-2">{message}</p> : null}
-        <PasswordResetForm isMember={isMember} />
-      </div>
-    </main>
+    <BandPage
+      header={<SiteHeader />}
+      title="비밀번호 재설정"
+      lead={message ? <p className="mt-3 text-[18px] font-bold text-balance">{message}</p> : null}
+      side={<HeroTarget className="-mb-26 h-auto w-90 self-end max-lg:hidden" />}
+    >
+      <PasswordResetForm isMember={isMember} />
+    </BandPage>
   );
 }

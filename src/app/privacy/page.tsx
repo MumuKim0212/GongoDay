@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 
-import { BackToList } from "@/components/BackToList";
+import { BandPage } from "@/components/BandPage";
+import { TextRow } from "@/components/Row";
+import { SiteHeader } from "@/components/SiteHeader";
 
 export const metadata: Metadata = { title: "개인정보 처리방침 · 오늘공고" };
 
@@ -85,97 +87,91 @@ const RECIPIENTS = [
 
 export default function PrivacyPage() {
   return (
-    <main className="max-w-read text-compact mx-auto w-full px-4 py-8">
-      <BackToList className="btn btn-ghost px-0">← 목록으로</BackToList>
-
-      <h1 className="text-title mt-3">개인정보 처리방침</h1>
-      <p className="text-muted mt-2">
-        시행일 {EFFECTIVE_DATE}. 공고 목록과 상세는 개인정보 없이 볼 수 있습니다. 만 14세 미만은 가입할 수
-        없습니다.
-      </p>
-
-      <Section title="1. 모으는 정보">
-        <dl className="flex flex-col gap-4">
-          {COLLECTED.map((c) => (
-            <Entry
-              key={c.when}
-              title={c.when}
-              lines={[`항목: ${c.items}`, `목적: ${c.purpose}`, `보관: ${c.until}`]}
-            />
-          ))}
-        </dl>
-      </Section>
-
-      <Section title="2. 맡기는 곳과 국외 이전">
-        <dl className="flex flex-col gap-4">
-          {RECIPIENTS.map((r) => (
-            <Entry
-              key={r.name}
-              title={`${r.name} — ${r.where}`}
-              lines={[`하는 일: ${r.task}`, `항목: ${r.items}`, `보관: ${r.until}`]}
-            />
-          ))}
-        </dl>
-        <p className="mt-4">
-          Google에는 메일을 보낼 때마다, OpenAI에는 판정할 때마다, Telegram에는 알림을 보낼 때마다 암호화된 통신으로
-          전달합니다. 원하지 않으면 가입하지 않거나, 내 조건을 비워 두거나, 텔레그램을 연결하지 않으면 됩니다. 이때 그
-          기능만 쓸 수 없고 목록과 상세는 그대로 볼 수 있습니다.
+    <BandPage
+      header={<SiteHeader />}
+      title="개인정보 처리방침"
+      lead={
+        <p className="text-band-muted mt-3 text-[18px] text-balance">
+          시행일 {EFFECTIVE_DATE}. 공고 목록과 상세는 개인정보 없이 볼 수 있습니다. 만 14세 미만은 가입할 수
+          없습니다.
         </p>
-      </Section>
+      }
+    >
+      <div className="card px-5 md:px-8">
+        <TextRow title="1. 모으는 정보">
+          <dl className="space-y-6">
+            {COLLECTED.map((c) => (
+              <Entry
+                key={c.when}
+                title={c.when}
+                lines={[`항목: ${c.items}`, `목적: ${c.purpose}`, `보관: ${c.until}`]}
+              />
+            ))}
+          </dl>
+        </TextRow>
 
-      <Section title="3. 자격 판정">
-        <p>
-          판정은 프로그램과 AI가 자동으로 하며 참고용입니다. 실제 자격은 공고를 낸 기관이 정합니다. 결과는 조건이
-          같은 사람끼리 함께 쓰도록 저장하고, 누구의 것인지는 적지 않습니다.
-        </p>
-      </Section>
+        <TextRow title="2. 맡기는 곳과 국외 이전">
+          <dl className="space-y-6">
+            {RECIPIENTS.map((r) => (
+              <Entry
+                key={r.name}
+                title={`${r.name} — ${r.where}`}
+                lines={[`하는 일: ${r.task}`, `항목: ${r.items}`, `보관: ${r.until}`]}
+              />
+            ))}
+          </dl>
+          <p className="mt-4">
+            Google에는 메일을 보낼 때마다, OpenAI에는 판정할 때마다, Telegram에는 알림을 보낼 때마다 암호화된 통신으로
+            전달합니다. 원하지 않으면 가입하지 않거나, 내 조건을 비워 두거나, 텔레그램을 연결하지 않으면 됩니다. 이때 그
+            기능만 쓸 수 없고 목록과 상세는 그대로 볼 수 있습니다.
+          </p>
+        </TextRow>
 
-      <Section title="4. 쿠키">
-        <p>
-          로그인과 스크랩을 유지하는 쿠키만 씁니다. 광고나 방문 분석 쿠키는 없습니다. 브라우저 설정에서 막을 수
-          있지만, 그러면 로그인과 스크랩을 쓸 수 없습니다.
-        </p>
-      </Section>
+        <TextRow title="3. 자격 판정">
+          <p>
+            판정은 프로그램과 AI가 자동으로 하며 참고용입니다. 실제 자격은 공고를 낸 기관이 정합니다. 결과는 조건이
+            같은 사람끼리 함께 쓰도록 저장하고, 누구의 것인지는 적지 않습니다.
+          </p>
+        </TextRow>
 
-      <Section title="5. 내 정보 보기·고치기·지우기">
-        <p>
-          로그인한 뒤 내 조건 화면에서 직접 보고 고칠 수 있습니다. 같은 화면 아래의 계정 삭제를 누르면 계정, 조건,
-          스크랩, 텔레그램 연동을 바로 지웁니다. 동의를 거두거나 처리를 멈춰 달라는 요청은 아래로 보내 주세요.
-        </p>
-      </Section>
+        <TextRow title="4. 쿠키">
+          <p>
+            로그인과 스크랩을 유지하는 쿠키만 씁니다. 광고나 방문 분석 쿠키는 없습니다. 브라우저 설정에서 막을 수
+            있지만, 그러면 로그인과 스크랩을 쓸 수 없습니다.
+          </p>
+        </TextRow>
 
-      <Section title="6. 보호 조치">
-        <p>
-          모든 통신을 암호화하고, 비밀번호는 되돌릴 수 없게 바꿔 저장합니다. 저장한 조건은 본인 계정으로만 읽을 수
-          있게 데이터베이스에서 막아 둡니다.
-        </p>
-      </Section>
+        <TextRow title="5. 내 정보 보기·고치기·지우기">
+          <p>
+            로그인한 뒤 내 조건 화면에서 직접 보고 고칠 수 있습니다. 같은 화면 아래의 계정 삭제를 누르면 계정, 조건,
+            스크랩, 텔레그램 연동을 바로 지웁니다. 동의를 거두거나 처리를 멈춰 달라는 요청은 아래로 보내 주세요.
+          </p>
+        </TextRow>
 
-      <Section title="7. 문의">
-        <p>개인정보 보호책임자: {process.env.PRIVACY_CONTACT || "등록 준비 중"}</p>
-        <p className="mt-2">
-          다른 기관의 도움이 필요하면 개인정보침해신고센터(국번 없이 118, privacy.kisa.or.kr)에 문의할 수 있습니다.
-        </p>
-      </Section>
-    </main>
-  );
-}
+        <TextRow title="6. 보호 조치">
+          <p>
+            모든 통신을 암호화하고, 비밀번호는 되돌릴 수 없게 바꿔 저장합니다. 저장한 조건은 본인 계정으로만 읽을 수
+            있게 데이터베이스에서 막아 둡니다.
+          </p>
+        </TextRow>
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="mt-7">
-      <h2 className="text-sub">{title}</h2>
-      <div className="mt-3">{children}</div>
-    </section>
+        <TextRow title="7. 문의">
+          <p>개인정보 보호책임자: {process.env.PRIVACY_CONTACT || "등록 준비 중"}</p>
+          <p className="mt-2">
+            다른 기관의 도움이 필요하면 개인정보침해신고센터(국번 없이 118, privacy.kisa.or.kr)에 문의할 수 있습니다.
+          </p>
+        </TextRow>
+      </div>
+    </BandPage>
   );
 }
 
 function Entry({ title, lines }: { title: string; lines: string[] }) {
   return (
     <div>
-      <dt className="font-semibold">{title}</dt>
+      <dt className="font-bold">{title}</dt>
       {lines.map((line) => (
-        <dd key={line} className="text-muted">
+        <dd key={line} className="text-muted mt-1">
           {line}
         </dd>
       ))}

@@ -184,7 +184,7 @@
 
 | 무엇 | 어떻게 | 필요한 것 |
 |---|---|---|
-| 판정 순수 함수 69항목 + 단위 검사 108항목 | `npm test` | 없음 (DB·네트워크 없음, CI가 이것을 돌린다) |
+| 판정 순수 함수 69항목 + 단위 검사 127항목 | `npm test` | 없음 (DB·네트워크 없음, CI가 이것을 돌린다) |
 | 모델 비교 (§5) | `npx tsx scripts/model-eval.mts` | Supabase, 각 모델 API 키 |
 | 게이트 효과 (§4) | `npx tsx scripts/gate-probe.mts` | Supabase (수집된 데이터) |
 | 시도·시군구 목록 도출 (§2) | `node scripts/derive-regions.mjs` | Supabase (전량 수집 후) |

@@ -204,7 +204,7 @@ check(
 const order = cards.map((c) => badgeScore(c.badge));
 check(
   order.every((v, i) => i === 0 || order[i - 1] >= v),
-  "점수가 높은 것부터 정렬된다 (5 → 1)",
+  "점수가 높은 묶음부터 나온다 (5 → 1)",
   cards.map((c) => c.badge).join(" "),
 );
 
@@ -217,7 +217,6 @@ check(
   `화면 ${rejected.length}건 / 판정 ${rejectedIds.length}건`,
 );
 
-await page.goto(`${base}/?view=list`, { waitUntil: "networkidle" });
 const listCards = await page.locator("article").evaluateAll((els) =>
   els.map((el) => ({
     id: el.querySelector('a[href^="/policies/"]')?.getAttribute("href")?.replace("/policies/", "") ?? "",
@@ -236,7 +235,7 @@ check(
     rejectedInList.every(
       (c) => why(c.id).length > 0 && why(c.id).every((s) => collapse(c.text).includes(collapse(s))),
     ),
-  "'아님' 카드에 왜 아닌지가 적혀 있다 (목록 뷰 · blockers·이유 전부 노출)",
+  "'아님' 카드에 왜 아닌지가 적혀 있다 (blockers·이유 전부 노출)",
   rejectedInList.map((c) => why(c.id).join(" / ")).join(" ‖ ").slice(0, 200),
 );
 

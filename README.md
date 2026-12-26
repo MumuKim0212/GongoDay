@@ -106,7 +106,7 @@ npm run dev
 각 기능의 검증 항목을 실제로 돌려 확인합니다 (`npm run dev` 필요).
 
 ```bash
-npm test                                # 네트워크 없이: 판정 순수 함수 69항목 + 단위 검사 108항목
+npm test                                # 네트워크 없이: 판정 순수 함수 69항목 + 단위 검사 127항목
 npx tsx scripts/query-check.mts         # 목록 1차 필터 17항목
 npx tsx scripts/profile-check.mts       # 프로필 저장·이름 표시·동의·계정 삭제·세션 격리 29항목
 npx tsx scripts/verdict-api-check.mts   # 판정 API·캐시·배지 19항목

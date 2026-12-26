@@ -63,3 +63,51 @@ export function onlyClosed<Q>(query: Q, today = todayInSeoul()): Q {
 export function needsPeriodCheck(period: string | null, applyEnd: string | null): boolean {
   return applyEnd === null && !(period ?? "").includes("상시");
 }
+
+const SOON_DAYS = 30;
+
+function daysLeft(applyEnd: string, today: string): number {
+  return (Date.parse(applyEnd) - Date.parse(today)) / 86_400_000;
+}
+
+export function dDay(applyEnd: string, today = todayInSeoul()): string {
+  const days = daysLeft(applyEnd, today);
+  return days === 0 ? "D-DAY" : `D-${days}`;
+}
+
+export function closesSoon(applyEnd: string | null, today = todayInSeoul()): applyEnd is string {
+  return applyEnd !== null && daysLeft(applyEnd, today) <= SOON_DAYS;
+}
+
+export function koreanDate(iso: string, today = todayInSeoul()): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  return `${iso.slice(0, 4) === today.slice(0, 4) ? "" : `${year}년 `}${month}월 ${day}일`;
+}
+
+export function deadlineText(period: string | null, applyEnd: string | null, today = todayInSeoul()): string {
+  if (applyEnd !== null) return `${koreanDate(applyEnd, today)}까지`;
+  return needsPeriodCheck(period, applyEnd) ? "기간 확인 필요" : "상시 신청";
+}
+
+// The next opening day, or null when a range covers today or none is known.
+export function opensOn(period: string | null, today = todayInSeoul()): string | null {
+  let next: string | null = null;
+  for (const [, from, to] of (period ?? "").matchAll(RANGE)) {
+    const start = toIsoDate(from);
+    const end = toIsoDate(to);
+    if (start === null || end === null || end < today) continue;
+    if (start <= today) return null;
+    if (next === null || start < next) next = start;
+  }
+  return next;
+}
+
+export function readablePeriod(period: string): string {
+  const dots = (iso: string) => iso.split("-").map(Number).join(".");
+  return period.replace(RANGE, (range, from, to) => {
+    const start = toIsoDate(from);
+    const end = toIsoDate(to);
+    if (start === null || end === null) return range;
+    return `${dots(start)} ~ ${dots(start.slice(0, 4) === end.slice(0, 4) ? end.slice(5) : end)}`;
+  });
+}

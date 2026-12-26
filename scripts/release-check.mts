@@ -65,7 +65,7 @@ const cards = (page: Page) =>
       els.map((el) => ({
         id: el.querySelector('a[href^="/policies/"]')?.getAttribute("href")?.replace("/policies/", "") ?? "",
         badge: new RegExp(src).exec(el.textContent ?? "")?.[0] ?? "",
-        text: el.textContent ?? "",
+        why: [...el.querySelectorAll("p")].map((p) => p.textContent).join(" "),
       })),
     BADGE.source,
   );
@@ -77,12 +77,12 @@ const first = await page.goto(base, { waitUntil: "networkidle" });
 check(first?.status() === 200, "쿠키 없이 첫 방문 200", `${first?.status()} ${base}`);
 check((await page.locator("article").count()) === 10, "첫 화면에 카드 10건", `${await page.locator("article").count()}건`);
 check(
-  (await page.getByText("후 조건을 넣으면 이 목록을 판정할 수 있습니다").count()) === 1,
+  (await page.getByRole("link", { name: "로그인하고 조건 넣기" }).count()) === 1,
   "로그인하지 않은 방문자에게 로그인부터 안내한다",
 );
 check(
-  (await page.getByText("1차 조건 통과").count()) === 1,
-  '"1차 조건 통과 N건"이라고 쓴다 — AI 판정을 마친 것처럼 읽히면 안 된다',
+  /^[\d,]+건 중 [\d,]+건$/.test(await page.locator("#count").innerText()),
+  "건수는 'N건 중 M건'으로만 쓴다 — AI 판정을 마친 것처럼 읽히면 안 된다",
 );
 check((await visitor.cookies()).length === 0, "보기만 하는 방문자에게는 세션을 만들지 않는다");
 
@@ -109,7 +109,7 @@ check(
 );
 check(
   (await page.getByRole("link", { name: "내 조건 입력하기" }).count()) === 1 &&
-    (await page.getByText("조건을 넣으면 이 목록을 판정할 수 있습니다").count()) === 1,
+    (await page.getByText("조건을 넣으면 공고마다 이렇게 알려 드립니다").count()) === 1,
   "왜 판정이 안 되는지 말하고 무엇을 채우라고 안내한다",
 );
 
@@ -146,32 +146,27 @@ check(judged.every((c) => c.badge !== ""), "10건 전부에 배지", judged.map(
 const order = judged.map((c) => badgeScore(c.badge));
 check(
   order.every((v, i) => i === 0 || order[i - 1] >= v),
-  "점수가 높은 것부터 정렬된다 (5 → 1)",
+  "점수가 높은 묶음부터 나온다 (5 → 1)",
   judged.map((c) => c.badge).join(" "),
 );
 const rejected = judged.filter((c) => c.badge === "아님");
 check(
-  rejected.every((c) => c.text.includes("불일치") || c.text.length > 100),
+  rejected.every((c) => c.why.trim().length > 10),
   "'아님'도 목록에 남고 이유가 붙는다",
   `${rejected.length}건`,
 );
 
-await page.goto(`${base}/?cat=job,housing,edu,welfare,rights,health,birth,farm`, {
-  waitUntil: "networkidle",
-});
-const sources = await page.locator("article").evaluateAll((els) =>
-  els.map((el) => (el.textContent?.includes("온통청년") ? "youth" : "gov24")),
-);
-check(new Set(sources).size >= 1, "카드에 출처 배지가 붙는다", [...new Set(sources)].join("+"));
-
-await page.goto(base, { waitUntil: "networkidle" });
-const withQuote = (await cards(page)).find((c) => c.text.length > 200) ?? (await cards(page))[0];
-const detail = await page.goto(`${base}/policies/${withQuote.id}`, { waitUntil: "networkidle" });
+const opened = judged[0];
+const detail = await page.goto(`${base}/policies/${opened.id}`, { waitUntil: "networkidle" });
 check(detail?.status() === 200, "카드에서 상세로 들어간다", String(detail?.status()));
+check(
+  (await page.locator("dd").filter({ hasText: /^(온통청년|정부24)$/ }).count()) === 1,
+  "상세에 출처가 보인다",
+);
 
 const evidence = page.locator("#evidence");
 check(
-  (await evidence.locator("h2").first().innerText()).trim() === "정책명",
+  (await evidence.locator("h3").first().innerText()).trim() === "정책명",
   "판정 근거 원문이 조립 결과 그대로다",
 );
 check(
@@ -181,19 +176,19 @@ check(
 const marks = await evidence.locator("mark").count();
 check(marks <= 1, "하이라이트는 인용 구간 하나뿐", `${marks}개`);
 
-const scrapOff = page.getByRole("button", { name: /^☆ 스크랩$/ });
+const scrapOff = page.getByRole("button", { name: /^스크랩$/ });
 const scrapOn = page.getByRole("button", { name: /스크랩 해제/ });
 await scrapOff.click();
 await scrapOn.waitFor({ timeout: 15_000 });
 await page.goto(`${base}/?scrap=1`, { waitUntil: "networkidle" });
 const scrapped = await cards(page);
 check(
-  scrapped.length === 1 && scrapped[0].id === withQuote.id,
-  "'스크랩만 보기'에 방금 스크랩한 정책만 나온다",
+  scrapped.length === 1 && scrapped[0].id === opened.id,
+  "스크랩 목록에 방금 스크랩한 정책만 나온다",
   `${scrapped.length}건`,
 );
 
-await page.goto(`${base}/policies/${withQuote.id}`, { waitUntil: "networkidle" });
+await page.goto(`${base}/policies/${opened.id}`, { waitUntil: "networkidle" });
 await scrapOn.click();
 await scrapOff.waitFor({ timeout: 15_000 });
 await page.goto(`${base}/?scrap=1`, { waitUntil: "networkidle" });
@@ -243,7 +238,7 @@ otherPage.on("response", async (res) => {
     bodies.push(await res.text().catch(() => ""));
   }
 });
-for (const p of ["/", "/profile", `/policies/${withQuote.id}`]) {
+for (const p of ["/", "/profile", `/policies/${opened.id}`]) {
   await otherPage.goto(base + p, { waitUntil: "networkidle" });
 }
 check(
@@ -281,6 +276,5 @@ function listFiles(dir: string): string[] {
 }
 
 async function countText(p: Page): Promise<number> {
-  const text = await p.locator("main > p").filter({ hasText: /통과|전체/ }).first().innerText();
-  return Number((/통과\s*([\d,]+)/.exec(text)?.[1] ?? "0").replace(/,/g, ""));
+  return Number((await p.locator("#count strong").innerText()).replace(/\D/g, ""));
 }

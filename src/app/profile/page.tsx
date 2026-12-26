@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
 
 import { signOut } from "@/app/profile/actions";
-import { BackToList } from "@/components/BackToList";
+import { BandPage } from "@/components/BandPage";
 import { DeleteAccount } from "@/components/DeleteAccount";
 import { ProfileForm, type ProfileValues } from "@/components/ProfileForm";
+import { SiteHeader } from "@/components/SiteHeader";
 import { TelegramLinkSection } from "@/components/TelegramLinkSection";
 import { createClient } from "@/lib/supabase/server";
 import { sessionUser } from "@/lib/supabase/session";
@@ -28,32 +29,36 @@ export default async function ProfilePage() {
     .maybeSingle();
 
   return (
-    <main className="max-w-read mx-auto w-full px-4 py-8">
-      <BackToList className="btn btn-ghost px-0">← 목록으로</BackToList>
-
-      <header className="mt-3 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-title">내 조건</h1>
-          <p className="text-body mt-2">
+    <BandPage
+      header={
+        <SiteHeader>
+          <form action={signOut} className="max-md:ml-auto">
+            <button type="submit" className="btn btn-band max-md:min-h-11">
+              로그아웃
+            </button>
+          </form>
+        </SiteHeader>
+      }
+      title="내 조건"
+      lead={
+        <>
+          <p className="mt-3 text-[18px] text-balance">
             <strong>모두 선택 사항입니다.</strong> 채울수록 정확해지고, 생년과 사는 곳만으로도 동작합니다.
           </p>
-          <p className="text-small text-muted mt-1">
-            비워둔 항목은 조건으로 보지 않습니다 — 그 항목 때문에 정책이 걸러지는 일은 없습니다.
+          <p className="text-band-muted mt-1 text-balance">
+            비워둔 항목은 조건으로 보지 않습니다&nbsp;—{" "}
+            <span className="inline-block">그 항목 때문에 정책이 걸러지는 일은 없습니다.</span>
+          </p>
+        </>
+      }
+    >
+      {error ? (
+        <div className="card p-5 md:p-8">
+          <h2 className="text-title">저장된 조건을 불러오지 못했습니다</h2>
+          <p className="text-muted mt-2">
+            지금 저장하면 기존 값이 덮어써질 수 있어 폼을 열지 않았습니다. 잠시 후 새로고침해 주세요.
           </p>
         </div>
-
-        <form action={signOut}>
-          <button type="submit" className="btn btn-ghost">
-            로그아웃
-          </button>
-        </form>
-      </header>
-
-      {error ? (
-        <Notice
-          title="저장된 조건을 불러오지 못했습니다"
-          body="지금 저장하면 기존 값이 덮어써질 수 있어 폼을 열지 않았습니다. 잠시 후 새로고침해 주세요."
-        />
       ) : (
         <>
           <ProfileForm initial={(profile as ProfileValues | null) ?? null} />
@@ -65,17 +70,8 @@ export default async function ProfilePage() {
       )}
 
       <DeleteAccount email={user.email} />
-    </main>
+    </BandPage>
   );
 }
 
 type TelegramFields = { telegram_chat_id: string | null; telegram_notify_min_score: number | null };
-
-function Notice({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="py-8">
-      <p className="text-sub">{title}</p>
-      <p className="text-small text-muted mt-1">{body}</p>
-    </div>
-  );
-}

@@ -1,7 +1,9 @@
 import { chromium, type Page } from "playwright";
 
+import { normalizeProfile } from "../src/lib/profile/normalize";
 import { locateQuote, normalize } from "../src/lib/verdict/normalize";
 import { buildSourceText, sourceSections, type PolicySourceFields } from "../src/lib/verdict/prompt";
+import { profileSignature } from "../src/lib/verdict/signature";
 import { env } from "./env.mjs";
 import { removeMembers, signInAsNewMember } from "./member.mjs";
 
@@ -101,22 +103,32 @@ await page.locator("label", { hasText: /^1인가구$/ }).click();
 await page.getByRole("button", { name: /^저장$/ }).click();
 await page.waitForURL(`${base}/`, { timeout: 20_000 });
 
-await page.goto(`${base}/?view=list`, { waitUntil: "networkidle" });
 await page.waitForTimeout(700);
 await page
   .locator("article span.animate-pulse")
   .first()
   .waitFor({ state: "detached", timeout: 60_000 });
 
-const quoted = await page.locator("article").evaluateAll((els) =>
-  els
-    .map((el) => ({
-      id: el.querySelector('a[href^="/policies/"]')?.getAttribute("href")?.replace("/policies/", "") ?? "",
-      quote: el.querySelector("blockquote")?.textContent ?? "",
-    }))
-    .filter((c) => c.id !== "" && c.quote !== ""),
+const listed = await page
+  .locator('article a[href^="/policies/"]')
+  .evaluateAll((els) => els.map((el) => el.getAttribute("href")!.replace("/policies/", "")));
+const signature = profileSignature(
+  normalizeProfile({
+    birth_year: 1998,
+    region_sido: "11",
+    region_sigungu: "동대문구",
+    situations: ["JA0326"],
+    household: ["JA0404"],
+  }),
 );
-check(quoted.length > 0, "목록 카드가 검증 통과 인용문을 보여준다", `${quoted.length}건`);
+const quoted = (
+  await get<{ policy_id: string; quote: string }[]>(
+    `verdicts?select=policy_id,quote&quote_verified=is.true&profile_signature=eq.${encodeURIComponent(signature)}` +
+      `&policy_id=in.(${listed.join(",")})`,
+    admin,
+  )
+).map((v) => ({ id: v.policy_id, quote: v.quote }));
+check(quoted.length > 0, "목록에 검증 통과 인용문이 있는 판정이 있다", `${quoted.length}건`);
 
 const mine = quoted
   .map((c) => ({ ...c, hit: located.find((l) => l.policyId === c.id) }))
@@ -198,7 +210,7 @@ if (target !== undefined) {
   }
 
   const scrapOn = page.getByRole("button", { name: /스크랩 해제/ });
-  const scrapOff = page.getByRole("button", { name: /^☆ 스크랩$/ });
+  const scrapOff = page.getByRole("button", { name: /^스크랩$/ });
   const settle = 15_000;
 
   if ((await scrapOn.count()) > 0) {
@@ -208,7 +220,7 @@ if (target !== undefined) {
 
   await scrapOff.click();
   await scrapOn.waitFor({ timeout: settle }).then(
-    () => check(true, "스크랩 버튼이 상태를 바꾼다", "☆ 스크랩 → ★ 스크랩 해제"),
+    () => check(true, "스크랩 버튼이 상태를 바꾼다", "스크랩 → 스크랩 해제"),
     () => check(false, "스크랩 버튼이 상태를 바꾼다"),
   );
 

@@ -8,8 +8,20 @@ import {
   type Recipient,
   type SendOutcome,
 } from "../src/lib/notify/batch";
-import { applyEndDate, closedLabel, isExpired, needsPeriodCheck, todayInSeoul } from "../src/lib/policies/deadline";
+import {
+  applyEndDate,
+  closedLabel,
+  closesSoon,
+  dDay,
+  deadlineText,
+  isExpired,
+  needsPeriodCheck,
+  opensOn,
+  readablePeriod,
+  todayInSeoul,
+} from "../src/lib/policies/deadline";
 import { afterFilter, cursorNow, encodeCursor, parseFeedQuery, toEvent } from "../src/lib/policies/feed";
+import { introduce } from "../src/lib/profile/introduce";
 import { normalizeProfile } from "../src/lib/profile/normalize";
 import { createFeedMcp } from "../src/lib/policies/mcp";
 import { safeRedirectPath } from "../src/lib/redirect";
@@ -51,6 +63,31 @@ for (const [closed_reason, apply_end, expected] of [
 ] as const) {
   same(closedLabel({ closed_reason, apply_end }, "2026-12-18"), expected, `마감 표시 ${closed_reason} ${apply_end}`);
 }
+same([dDay("2026-12-18", "2026-12-18"), dDay("2027-01-01", "2026-12-18")], ["D-DAY", "D-14"], "남은 날");
+same(
+  ["2027-01-17", "2027-01-18", null].map((end) => closesSoon(end, "2026-12-18")),
+  [true, false, false],
+  "남은 날은 30일 안일 때만 보여준다",
+);
+for (const [period, end, expected] of [
+  ["20260101 ~ 20261231", "2026-12-31", "12월 31일까지"],
+  ["20260101 ~ 20270131", "2027-01-31", "2027년 1월 31일까지"],
+  ["상시신청", null, "상시 신청"],
+  ["매년 2월", null, "기간 확인 필요"],
+] as const) {
+  same(deadlineText(period, end, "2026-12-18"), expected, `마감 문구 ${period}`);
+}
+for (const [period, expected] of [
+  ["20260101 ~ 20261231", null],
+  ["20270104 ~ 20270131", "2027-01-04"],
+  ["20260101 ~ 20260131, 20270301 ~ 20270331, 20270104 ~ 20270131", "2027-01-04"],
+  ["상시", null],
+  [null, null],
+] as const) {
+  same(opensOn(period, "2026-12-18"), expected, `접수 시작일 ${period}`);
+}
+same(readablePeriod("20260101 ~ 20261231"), "2026.1.1 ~ 12.31", "기간 읽기 쉽게");
+same(readablePeriod("2026.11.02.~2027.01.15. (매년)"), "2026.11.2 ~ 2027.1.15 (매년)", "해를 넘기는 기간");
 
 const HONEST: Profile = normalizeProfile({ birth_year: 1998, region_sido: "11", region_sigungu: "동대문구" });
 for (const [field, value] of [
@@ -68,6 +105,17 @@ same(normalizeProfile({ region_sigungu: "동대문구" }).region_sigungu, null, 
 same(normalizeProfile({ birth_year: 1500 }).birth_year, null, "범위 밖 생년");
 same(normalizeProfile({ situations: ["JA0326", "JA0326"] }).situations, ["JA0326"], "중복 코드 제거");
 check(/^p=[0-9a-f]{32}\|r=[0-9a-f]{32}$/.test(profileSignature(HONEST)), "서명은 SHA-256 앞 128비트");
+
+for (const [conditions, expected] of [
+  [{ birth_year: 1998, region_sido: "11", region_sigungu: "마포구", situations: ["JA0327"] }, ["서울 마포구", ["1998년생", "구직자"], "가", []]],
+  [{ birth_year: 1998 }, [null, ["1998년생"], "이", []]],
+  [{ region_sido: "41" }, ["경기", [], "가", []]],
+  [{ household: ["JA0404"] }, [null, [], "가", ["1인가구"]]],
+  [{ situations: ["JA0328"] }, [null, [], "가", ["다른 조건 1개"]]],
+  [{ situations: ["JA0327", "JA0326", "JA0328"], household: ["JA0404"] }, [null, ["구직자"], "가", ["1인가구", "근로자/직장인 외 1개"]]],
+] as const) {
+  same(Object.values(introduce(normalizeProfile(conditions))), expected, `조건 문장 ${JSON.stringify(conditions)}`);
+}
 
 for (const [input, expected] of [
   ["/profile", "/profile"],

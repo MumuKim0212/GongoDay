@@ -1,5 +1,8 @@
 import type { SourceSection } from "@/lib/verdict/prompt";
 
+import { Words } from "./Sentences";
+import { SourceBlock } from "./SourceBlock";
+
 type Range = { start: number; end: number };
 
 export function QuoteHighlight({
@@ -9,39 +12,24 @@ export function QuoteHighlight({
   sections: SourceSection[];
   range: Range | null;
 }) {
-  return (
-    <>
-      {range !== null ? (
-        <p className="text-micro text-muted mb-3">
-          표시된 문장이 판정 근거로 인용된 문장입니다
-        </p>
-      ) : null}
-
-      <div className="flex flex-col gap-5">
-        {sections.map((section) => (
-          <div key={section.label}>
-            <h2 className="text-sub">{section.label}</h2>
-            <Body text={section.body} range={localRange(section, range)} />
-          </div>
-        ))}
-      </div>
-    </>
-  );
+  return sections.map((section) => (
+    <SourceBlock key={section.label} label={section.label}>
+      <Body text={section.body} range={localRange(section, range)} />
+    </SourceBlock>
+  ));
 }
 
 function Body({ text, range }: { text: string; range: Range | null }) {
-  const className = "text-compact mt-1 leading-[1.7] break-words whitespace-pre-wrap";
-
-  if (range === null) return <div className={className}>{text}</div>;
+  if (range === null) return <Words text={text} />;
 
   return (
-    <div className={className}>
-      {text.slice(0, range.start)}
-      <mark className="rounded-xs bg-[var(--tint-accent-bg)] px-0.5 text-[var(--tint-accent-fg)]">
-        {text.slice(range.start, range.end)}
+    <>
+      <Words text={text.slice(0, range.start)} />
+      <mark className="bg-highlight text-ink box-decoration-clone px-px py-[3px]">
+        <Words text={text.slice(range.start, range.end)} />
       </mark>
-      {text.slice(range.end)}
-    </div>
+      <Words text={text.slice(range.end)} />
+    </>
   );
 }
 

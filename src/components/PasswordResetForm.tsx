@@ -12,9 +12,9 @@ export function PasswordResetForm({ isMember }: { isMember: boolean }) {
   );
 
   return (
-    <>
+    <div className="card max-w-120 p-5 md:p-8">
       {state?.ok ? null : (
-        <form action={formAction} onSubmit={submitWith(formAction)} className="mt-5 flex flex-col gap-4">
+        <form action={formAction} onSubmit={submitWith(formAction)} className="flex flex-col gap-5">
           <label className="text-sub block">
             {isMember ? "새 비밀번호" : "가입한 이메일"}
             {isMember ? (
@@ -24,7 +24,7 @@ export function PasswordResetForm({ isMember }: { isMember: boolean }) {
                 required
                 minLength={6}
                 autoComplete="new-password"
-                className="input mt-2 w-full"
+                className="input mt-2"
                 placeholder="6자 이상"
               />
             ) : (
@@ -33,22 +33,22 @@ export function PasswordResetForm({ isMember }: { isMember: boolean }) {
                 name="email"
                 required
                 autoComplete="email"
-                className="input mt-2 w-full"
+                className="input mt-2"
                 placeholder="you@example.com"
               />
             )}
           </label>
-          <button type="submit" disabled={pending} className="btn btn-primary btn-block">
+          <button type="submit" disabled={pending} className="btn btn-primary btn-lg w-full">
             {pending ? "처리 중…" : isMember ? "비밀번호 바꾸기" : "재설정 메일 받기"}
           </button>
         </form>
       )}
       <p
         aria-live="polite"
-        className={`text-small mt-3 ${state?.ok === false ? "text-danger" : "text-muted"}`}
+        className={state?.ok ? "" : "text-small text-danger mt-3 empty:mt-0"}
       >
         {state?.message ?? ""}
       </p>
-    </>
+    </div>
   );
 }

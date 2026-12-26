@@ -17,7 +17,7 @@ export function TelegramLinkButton() {
   }
 
   return (
-    <button type="button" onClick={connect} className="btn btn-primary">
+    <button type="button" onClick={connect} className="btn btn-secondary">
       텔레그램으로 연결
     </button>
   );

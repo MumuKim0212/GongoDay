@@ -1,19 +1,26 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { closedLabel } from "@/lib/policies/deadline";
 import type { PolicyListRow } from "@/lib/policies/query";
-import { parseView } from "@/lib/policies/view";
 import { requestVerdicts } from "@/lib/verdict/request";
-import { scoreOf, type Score } from "@/lib/verdict/score";
+import { scoreOf } from "@/lib/verdict/score";
 import type { DecidedVerdict } from "@/lib/verdict/validate";
 
-import { PolicyCard } from "./PolicyCard";
-import { PolicyTile } from "./PolicyTile";
+import { PolicyCard, QuietCard, type Phase } from "./PolicyCard";
 
-const UNJUDGED_RANK = 3.5;
+// Policies are ranked by score, 5 to 1. These two have no score.
+const UNJUDGED = 2.5;
+const CLOSED = 0;
+
+const GROUPS = [
+  { title: "바로 신청할 수 있습니다", ranks: [5] },
+  { title: "이것만 확인하면 됩니다", ranks: [4, 3] },
+  { title: "아직 판정하지 못했습니다", ranks: [UNJUDGED] },
+  { title: "참고하세요", ranks: [2, 1] },
+  { title: "마감된 공고", ranks: [CLOSED] },
+];
 
 type VerdictMap = Record<string, DecidedVerdict>;
 
@@ -26,21 +33,26 @@ export function PolicyList({
   rows,
   initialVerdicts,
   signature,
-  isMember,
+  scrappedIds,
+  title,
 }: {
   rows: PolicyListRow[];
   initialVerdicts: VerdictMap;
   // null until the visitor has saved at least one condition: there is nothing to judge with.
   signature: string | null;
-  isMember: boolean;
+  scrappedIds: string[];
+  // Stands above the open policies when there is nothing to judge with.
+  title: React.ReactNode;
 }) {
-  const view = parseView(useSearchParams().get("view"));
-
   const known = () =>
     signature === carried.signature ? { ...carried.map, ...initialVerdicts } : initialVerdicts;
 
   const [verdicts, setVerdicts] = useState<VerdictMap>(known);
-  const [sortBasis, setSortBasis] = useState<VerdictMap>(known);
+  // null while the first verdicts arrive: groups are only formed once, so no card moves while it is read.
+  const [groupBasis, setGroupBasis] = useState<VerdictMap | null>(() => {
+    const map = known();
+    return rows.every((r) => map[r.id] || closedLabel(r) !== null) ? map : null;
+  });
   const [judging, setJudging] = useState(false);
   const [failedIds, setFailedIds] = useState<string[]>([]);
   const [note, setNote] = useState<string | null>(null);
@@ -50,19 +62,17 @@ export function PolicyList({
     carried.map = { ...carried.map, ...initialVerdicts };
   }, [signature, initialVerdicts]);
 
-  const ordered = useMemo(() => {
-    const rank = (id: string) => {
-      const v = sortBasis[id];
-      return v ? 5 - scoreOf(v) : UNJUDGED_RANK;
+  const groups = useMemo(() => {
+    const rank = (r: PolicyListRow) => {
+      if (closedLabel(r) !== null) return CLOSED;
+      const v = groupBasis?.[r.id];
+      return v ? scoreOf(v) : UNJUDGED;
     };
-    return [...rows].sort((a, b) => rank(a.id) - rank(b.id));
-  }, [rows, sortBasis]);
-
-  // verdicts also carries what other pages have judged, so count this page's rows only.
-  const summary = useMemo(
-    () => summarize(rows.filter((r) => closedLabel(r) === null).flatMap((r) => verdicts[r.id] ?? [])),
-    [rows, verdicts],
-  );
+    const ordered = [...rows].sort((a, b) => rank(b) - rank(a));
+    return GROUPS.map((g) => ({ ...g, rows: ordered.filter((r) => g.ranks.includes(rank(r))) })).filter(
+      (g) => g.rows.length > 0,
+    );
+  }, [rows, groupBasis]);
 
   const pendingIds = useMemo(
     () => rows.filter((r) => !verdicts[r.id] && closedLabel(r) === null).map((r) => r.id),
@@ -74,16 +84,14 @@ export function PolicyList({
     setNote(null);
     setFailedIds([]);
 
-    const arrived: VerdictMap = {};
     try {
       const result = await requestVerdicts(ids, controller.signal, (id, verdict) => {
-        arrived[id] = verdict;
         carried.map[id] = verdict;
         setVerdicts((prev) => ({ ...prev, [id]: verdict }));
       });
       setFailedIds(result.failedIds);
       setNote(result.note);
-      setSortBasis((prev) => ({ ...prev, ...arrived }));
+      setGroupBasis({ ...carried.map });
       setJudging(false);
     } catch {
       // Aborted: this list is no longer on screen.
@@ -117,61 +125,81 @@ export function PolicyList({
     void judge(failedIds, controller);
   };
 
+  const firstRun = signature !== null && groupBasis === null;
+  const phaseOf = (ranks: number[]): Phase =>
+    !ranks.includes(UNJUDGED) ? "settled" : signature === null ? "plain" : firstRun || judging ? "judging" : "unjudged";
+
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        {signature === null ? (
-          <p className="text-small text-muted">
-            오른쪽 위{" "}
-            <strong className="text-[var(--ink)]">{isMember ? "내 조건 입력하기" : "로그인"}</strong>
-            {isMember ? "로" : " 후"} 조건을 넣으면 이 목록을 판정할 수 있습니다.
-          </p>
-        ) : (
-          <>
-            {failedIds.length > 0 && !judging ? (
-              <button type="button" onClick={retry} className="btn btn-primary">
-                {failedIds.length}건 다시 판정
-              </button>
-            ) : null}
+      <p className="sr-only" aria-live="polite">
+        {signature === null || (groupBasis === null && !judging)
+          ? ""
+          : judging
+            ? "판정 중…"
+            : (note ?? groups.map((g) => `${g.title} ${g.rows.length}건`).join(", "))}
+      </p>
 
-            <p className="text-micro text-muted" aria-live="polite">
-              {judging ? "판정 중…" : (note ?? summary)}
-            </p>
-          </>
-        )}
-      </div>
+      {groups.map((g) => {
+        const phase = phaseOf(g.ranks);
+        const quiet = g.ranks.includes(1) || g.ranks.includes(CLOSED);
 
-      <div
-        className={
-          view === "tile" ? "mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" : "mt-4 grid gap-3"
-        }
-      >
-        {ordered.map((p) => {
-          const props = {
-            policy: p,
-            verdict: verdicts[p.id] ?? null,
-            judging: judging && !verdicts[p.id],
-            failed: failedIds.includes(p.id),
-          };
-          return view === "tile" ? (
-            <PolicyTile key={p.id} {...props} />
-          ) : (
-            <PolicyCard key={p.id} {...props} />
-          );
-        })}
-      </div>
+        return (
+          <section key={g.title} className="mt-7 md:mt-9 [section+&]:mt-8 md:[section+&]:mt-12">
+            {phase === "plain" ? (
+              title
+            ) : (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-2 md:mb-4 md:px-0">
+                <h2 className={quiet ? "text-section" : "text-title"}>
+                  {firstRun && phase === "judging" ? "내 조건과 맞춰 보고 있습니다" : g.title}{" "}
+                  <span className={`tabular-nums ${quiet ? "text-faint" : "text-accent-ink"}`}>
+                    {firstRun && phase === "judging"
+                      ? `${g.rows.length - pendingIds.length}/${g.rows.length}`
+                      : g.rows.length}
+                  </span>
+                </h2>
+                {!firstRun && !quiet && phase !== "settled" && (judging || failedIds.length > 0) ? (
+                  <button type="button" onClick={retry} disabled={judging} className="btn btn-primary">
+                    {judging ? "판정 중…" : `${failedIds.length}건 다시 판정`}
+                  </button>
+                ) : null}
+                {phase === "unjudged" && note ? <p className="text-body text-muted w-full">{note}</p> : null}
+              </div>
+            )}
+
+            <ul
+              className={
+                quiet
+                  ? "grid grid-cols-[repeat(auto-fit,minmax(min(400px,100%),1fr))] gap-x-10 gap-y-4 px-2 md:gap-y-6 md:px-0"
+                  : `bg-divider grid gap-px overflow-hidden rounded-lg ${
+                      g.ranks.includes(4)
+                        ? ""
+                        : "grid-cols-[repeat(auto-fit,minmax(min(400px,100%),1fr))] *:last:odd:col-span-full"
+                    }`
+              }
+            >
+              {g.rows.map((p) => (
+                <li key={p.id}>
+                  {quiet ? (
+                    <QuietCard
+                      policy={p}
+                      verdict={verdicts[p.id] ?? null}
+                      scrapped={scrappedIds.includes(p.id)}
+                    />
+                  ) : (
+                    <PolicyCard
+                      policy={p}
+                      verdict={signature === null ? null : (verdicts[p.id] ?? null)}
+                      phase={phase}
+                      failed={failedIds.includes(p.id)}
+                      scrapped={scrappedIds.includes(p.id)}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </>
   );
-}
-
-function summarize(verdicts: DecidedVerdict[]): string {
-  const counts = new Map<Score, number>();
-  for (const v of verdicts) {
-    const s = scoreOf(v);
-    counts.set(s, (counts.get(s) ?? 0) + 1);
-  }
-  return ([5, 4, 3, 2, 1] as Score[])
-    .filter((s) => counts.has(s))
-    .map((s) => `${s}점 ${counts.get(s)}`)
-    .join(" · ");
 }

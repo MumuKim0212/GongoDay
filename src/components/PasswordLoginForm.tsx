@@ -53,19 +53,15 @@ export function PasswordLoginForm({ redirectTo }: { redirectTo: string }) {
   }, [loggedIn, redirectTo]);
 
   if (loggedIn) {
-    return <p className="text-small text-muted mt-6 text-center">로그인되었습니다. 이동하는 중…</p>;
+    return <p className="card max-w-120 p-5 md:p-8">로그인되었습니다. 이동하는 중…</p>;
   }
 
   if (needsConfirmation && signUpState) {
-    return <p className="text-small text-muted mt-6 text-center">{signUpState.message}</p>;
+    return <p className="card max-w-120 p-5 md:p-8">{signUpState.message}</p>;
   }
 
   return (
-    <div className="relative mx-auto mt-6 w-full max-w-[360px] rounded-sm border border-divider bg-surface p-7 pt-9 elev-sm">
-      <div className="absolute inset-x-0 top-0 h-[5px] bg-[var(--ink)]" />
-      <div className="absolute inset-x-0 top-[8px] h-px bg-[var(--ink)]" />
-
-      <p className="text-accent-ink mb-1 text-micro font-bold tracking-[0.08em]">오늘공고 계정</p>
+    <div className="card max-w-120 p-5 md:p-8">
       <h2 className="text-title">{mode === "signin" ? "로그인" : "회원가입"}</h2>
 
       <form action={formAction} onSubmit={submitWith(formAction)} className="mt-5 flex flex-col gap-4">
@@ -79,7 +75,7 @@ export function PasswordLoginForm({ redirectTo }: { redirectTo: string }) {
               name="nickname"
               required
               maxLength={20}
-              className="input bg-bg mt-2 w-full"
+              className="input mt-2"
               placeholder="화면에 보일 이름"
             />
           </label>
@@ -92,7 +88,7 @@ export function PasswordLoginForm({ redirectTo }: { redirectTo: string }) {
             name="email"
             required
             autoComplete="email"
-            className="input bg-bg mt-2 w-full"
+            className="input mt-2"
             placeholder="you@example.com"
           />
         </label>
@@ -106,7 +102,7 @@ export function PasswordLoginForm({ redirectTo }: { redirectTo: string }) {
               required
               minLength={6}
               autoComplete={mode === "signin" ? "current-password" : "new-password"}
-              className="input bg-bg w-full pr-11"
+              className="input pr-13"
               placeholder="6자 이상"
             />
             <button
@@ -114,7 +110,7 @@ export function PasswordLoginForm({ redirectTo }: { redirectTo: string }) {
               onClick={() => setShowPassword((v) => !v)}
               aria-pressed={showPassword}
               aria-label={showPassword ? "비밀번호 숨기기" : "비밀번호 표시"}
-              className="text-faint hover:text-ink absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-sm"
+              className="text-faint hover:text-ink absolute top-1/2 right-0.5 flex size-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md"
             >
               {showPassword ? <EyeOffIcon /> : <EyeIcon />}
             </button>
@@ -123,48 +119,48 @@ export function PasswordLoginForm({ redirectTo }: { redirectTo: string }) {
 
         {mode === "signup" ? (
           <div>
-            <label className="text-small flex items-start gap-2">
-              <input type="checkbox" name="privacy_agreed" required className="mt-1" />
+            <label className="text-small flex min-h-11 items-center gap-3 font-semibold">
+              <input type="checkbox" name="privacy_agreed" required className="size-5 shrink-0" />
               <span>(필수) 만 14세 이상이며, 개인정보 수집·이용에 동의합니다.</span>
             </label>
             <p className="text-micro text-muted mt-1">
               이메일·비밀번호·닉네임을 회원 식별, 로그인, 이름 표시에 쓰고 탈퇴하면 지웁니다. 동의하지 않으면
               가입할 수 없지만, 공고는 가입 없이도 볼 수 있습니다.{" "}
-              <Link href="/privacy" target="_blank" className="text-accent-ink underline">
+              <Link href="/privacy" target="_blank" className="text-link">
                 개인정보 처리방침
               </Link>
             </p>
           </div>
         ) : null}
 
-        <button type="submit" disabled={pending} className="btn btn-primary btn-block mt-1">
-          {pending ? "처리 중…" : mode === "signin" ? "로그인" : "가입하기"}
-        </button>
+        <div>
+          <button type="submit" disabled={pending} className="btn btn-primary btn-lg w-full">
+            {pending ? "처리 중…" : mode === "signin" ? "로그인" : "가입하기"}
+          </button>
 
-        <p
-          aria-live="polite"
-          className={`text-small ${activeState?.ok === false ? "text-danger" : "text-muted"}`}
-        >
-          {activeState ? activeState.message : ""}
-        </p>
+          <p
+            aria-live="polite"
+            className={`text-small mt-3 empty:mt-0 ${activeState?.ok === false ? "text-danger" : "text-muted"}`}
+          >
+            {activeState ? activeState.message : ""}
+          </p>
+        </div>
       </form>
 
-      <div className="border-divider text-muted mt-5 flex items-center justify-center gap-1.5 border-t pt-4 text-small">
+      <div className="border-divider text-small text-muted mt-6 flex flex-wrap items-center gap-x-3 border-t pt-4">
         <span>{mode === "signin" ? "계정이 없으신가요?" : "이미 계정이 있으신가요?"}</span>
         <button
           type="button"
           onClick={() => setMode((m) => (m === "signin" ? "signup" : "signin"))}
-          className="text-accent-ink hover:underline underline-offset-3 font-bold"
+          className="link"
         >
           {mode === "signin" ? "가입하기" : "로그인"}
         </button>
       </div>
       {mode === "signin" ? (
-        <p className="mt-2 text-center text-small">
-          <Link href="/reset-password" className="text-muted underline">
-            비밀번호를 잊으셨나요?
-          </Link>
-        </p>
+        <Link href="/reset-password" className="link">
+          비밀번호를 잊으셨나요?
+        </Link>
       ) : null}
     </div>
   );
